@@ -1,8 +1,10 @@
 # WESL module reference
 
-The package has four public modules. Each page summarizes a module's items;
-the doc comments in the repository's `shaders/` directory are the
-authoritative contracts.
+The package has four public modules. Each page is generated from the doc
+comments in the repository's `shaders/` directory: the module's introduction,
+then every public constant, pipeline override, module-scope variable, struct
+and function with its declaration and contract. To change a page, edit the
+shader's comments and run `rust-script scripts/build_docs.rs`.
 
 | Module | What it provides |
 | --- | --- |
