@@ -5,3 +5,8 @@ src = "docs"
 [build]
 build-dir = "target/book"
 create-missing = false
+
+[output.html]
+default-theme = "light"
+preferred-dark-theme = "light"
+additional-css = ["docs/assets/machlight.css", "docs/assets/workgroup-docs.css"]

@@ -1,8 +1,9 @@
-//! Shared workgroup configuration, scratch memory and dispatch helpers for WESL
-//! compute shaders, plus the host-side helpers that go with them.
+//! Configure groups of GPU threads, manage their shared temporary (scratch)
+//! memory, and calculate how many groups to launch in WESL compute shaders.
+//! Rust helpers let your application configure and run those shaders.
 //!
-//! The WESL package is [`workgroup::PACKAGE`]. Register it with a `wesl`
-//! compiler and import its modules as `workgroup::context`, `workgroup::arena`,
+//! Add [`workgroup::PACKAGE`] to your `wesl` compiler's dependencies, then
+//! import its shader modules as `workgroup::context`, `workgroup::arena`,
 //! `workgroup::scratch` and `workgroup::dispatch`:
 //!
 //! ```
@@ -10,23 +11,21 @@
 //! options.dependencies.push(&workgroup::workgroup::PACKAGE);
 //! ```
 //!
-//! On the host side:
+//! In your Rust application:
 //!
-//! - [`config`] turns workgroup and scratch sizes into pipeline constants and
-//!   checks the same requirements as the shader's `require_*` helpers.
-//! - [`dispatch`] sizes dispatches with the same results as the shader's
-//!   `workgroup::dispatch` functions.
-//! - [`exhaustion`] picks a larger scratch capacity after an exhaustion report.
-//! - `wgpu` (feature `wgpu`) checks device limits, reads exhaustion reports back
-//!   and sets up subgroups.
-//! - `scratch_check` (feature `scratch-check`) verifies the `@scratch` tags of a
-//!   library built on the scratch pools.
+//! - [`config`] validates workgroup and scratch memory sizes and prepares the
+//!   constants used to configure the shader.
+//! - [`dispatch`] calculates how many workgroups to launch for a job, matching
+//!   the shader's `workgroup::dispatch` functions.
+//! - [`exhaustion`] helps choose a larger capacity when a shader reports that
+//!   it ran out of scratch memory.
+//! - `wgpu`, available with the `wgpu` feature, checks GPU limits, reads scratch
+//!   memory exhaustion reports, and configures subgroup support so smaller
+//!   groups of GPU threads can cooperate.
 
 pub mod config;
 pub mod dispatch;
 pub mod exhaustion;
-#[cfg(feature = "scratch-check")]
-pub mod scratch_check;
 #[cfg(feature = "wgpu")]
 pub mod wgpu;
 

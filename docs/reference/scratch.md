@@ -34,6 +34,3 @@ pool. All are collective.
 | `scratch_release(first, ctx)` | Releases the most recent successful claim. |
 | `scratch_max_missing(ctx)` | The pool's largest shortfall so far in this workgroup, in words. Workgroup-uniform. |
 | `scratch_report_exhaustion(destination, ctx)` | Merges that shortfall into a storage `atomic<u32>`. Needs `unrestricted_pointer_parameters`. |
-
-The `@scratch bits` or `@scratch atomic` tag on each function names the pool it
-uses.

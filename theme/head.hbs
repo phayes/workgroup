@@ -1,0 +1,8 @@
+<script>
+    // Clear an older theme choice before mdBook initializes the light theme.
+    try {
+        localStorage.removeItem("mdbook-theme");
+    } catch {
+        // Storage may be unavailable in private browsing.
+    }
+</script>

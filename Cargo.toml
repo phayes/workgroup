@@ -16,15 +16,13 @@ publish = false
 default = []
 ## Host helpers for wgpu: limits checks, exhaustion-report buffers and subgroup setup.
 wgpu = ["dep:wgpu"]
-## `ScratchChecker`, which verifies `@scratch` doc tags against Naga's analysis.
-scratch-check = ["dep:naga"]
 
 [dependencies]
 wesl = "=0.6.0"
-# naga and wgpu come from the draft Naga inline pass (gfx-rs/wgpu#10355), which
-# adds WGSL's `unrestricted_pointer_parameters`. Both are pinned to the same
-# commit of the fork so only one copy of naga is built.
-naga = { git = "https://github.com/phayes/wgpu", rev = "2227b0f3898bc606d07ef5c5614961d49741beba", features = ["wgsl-in"], optional = true }
+# This fork of wgpu and naga supports `unrestricted_pointer_parameters`,
+# a shader language feature needed to report when scratch memory runs out.
+# Keep wgpu here and naga in dev-dependencies on the same commit so only one
+# copy of naga is built.
 wgpu = { git = "https://github.com/phayes/wgpu", rev = "2227b0f3898bc606d07ef5c5614961d49741beba", optional = true }
 
 [dev-dependencies]
@@ -34,7 +32,3 @@ pollster = "1.0"
 [[test]]
 name = "exhaustion_gpu"
 required-features = ["wgpu"]
-
-[[test]]
-name = "scratch_check"
-required-features = ["scratch-check"]

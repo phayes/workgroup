@@ -14,7 +14,6 @@ reference; this page gives an overview.
 | `wgpu::check_limits` | `wgpu` | Checks a configuration and storage size against `wgpu::Limits`. |
 | `wgpu::ExhaustionReports` | `wgpu` | Report and readback buffers for the shader's `*_report_exhaustion` functions. |
 | `wgpu::subgroups_supported`, `required_features` | `wgpu` | Subgroup support check and device features. |
-| `scratch_check::ScratchChecker` | `scratch-check` | Verifies `@scratch` doc tags in a library built on the scratch pools. |
 
 ## WorkgroupConfig
 
@@ -58,7 +57,3 @@ returns; see the [integration guide](integration.md#report-exhaustion-and-retry)
 `required_features(true)` returns `wgpu::Features::SUBGROUP`, which a device
 needs for shaders linked with the `subgroups` feature on.
 `subgroups_supported(&adapter)` tells you whether an adapter offers it.
-
-## Scratch tag checking
-
-See [writing libraries on the scratch pools](library-authors.md#check-your-scratch-tags).

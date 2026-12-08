@@ -74,7 +74,6 @@ var<workgroup> atomic_scratch_arena: Arena;
 /// exhaustion leaves existing regions unchanged. Contents are uninitialized.
 /// Nonzero failures retain the largest shortfall; zero requests do not.
 /// Uses two workgroup barriers. Release successful claims in reverse order.
-/// @scratch bits
 public fn scratch_acquire(length: u32, ctx: WorkgroupContext) -> u32 {
     require_workgroup_config();
     // Finish earlier result reads before publishing another claim.
@@ -97,7 +96,6 @@ public fn scratch_acquire(length: u32, ctx: WorkgroupContext) -> u32 {
 /// Workgroup collective; compute stage only. All lanes pass the same successful,
 /// unreleased offset and entry-point `ctx`, after finishing their accesses.
 /// Uses two workgroup barriers. Does not clear storage or check ownership.
-/// @scratch bits
 public fn scratch_release(first: u32, ctx: WorkgroupContext) {
     require_workgroup_config();
     workgroupBarrier();
@@ -112,7 +110,6 @@ public fn scratch_release(first: u32, ctx: WorkgroupContext) {
 /// not clear it. Workgroup collective; compute stage only. Every lane passes
 /// the entry-point `ctx` in uniform control flow. Uses one workgroup barrier;
 /// the result is workgroup-uniform and may guard a branch containing collectives.
-/// @scratch bits
 public fn scratch_max_missing(ctx: WorkgroupContext) -> u32 {
     require_workgroup_config();
     return workgroupUniformLoad(&scratch_arena.max_missing);
@@ -125,7 +122,6 @@ public fn scratch_max_missing(ctx: WorkgroupContext) -> u32 {
 /// destination to zero before dispatch; read it after GPU completion. Only
 /// reporters using the same pool capacity may share this slot. Repeatable;
 /// clears neither value and does not publish other storage writes or completion.
-/// @scratch bits
 @if(unrestricted_pointer_parameters)
 public fn scratch_report_exhaustion(
     destination: ptr<storage, atomic<u32>, read_write>,
@@ -143,7 +139,6 @@ public fn scratch_report_exhaustion(
 /// exhaustion leaves existing regions unchanged. Contents are uninitialized.
 /// Nonzero failures retain the largest shortfall; zero requests do not.
 /// Uses two workgroup barriers. Release successful claims in reverse order.
-/// @scratch atomic
 public fn atomic_scratch_acquire(length: u32, ctx: WorkgroupContext) -> u32 {
     require_workgroup_config();
     // Finish earlier result reads before publishing another claim.
@@ -169,7 +164,6 @@ public fn atomic_scratch_acquire(length: u32, ctx: WorkgroupContext) -> u32 {
 /// Workgroup collective; compute stage only. All lanes pass the same successful,
 /// unreleased offset and entry-point `ctx`, after finishing their accesses.
 /// Uses two workgroup barriers. Does not clear storage or check ownership.
-/// @scratch atomic
 public fn atomic_scratch_release(first: u32, ctx: WorkgroupContext) {
     require_workgroup_config();
     workgroupBarrier();
@@ -184,7 +178,6 @@ public fn atomic_scratch_release(first: u32, ctx: WorkgroupContext) {
 /// not clear it. Workgroup collective; compute stage only. Every lane passes
 /// the entry-point `ctx` in uniform control flow. Uses one workgroup barrier;
 /// the result is workgroup-uniform and may guard a branch containing collectives.
-/// @scratch atomic
 public fn atomic_scratch_max_missing(ctx: WorkgroupContext) -> u32 {
     require_workgroup_config();
     return workgroupUniformLoad(&atomic_scratch_arena.max_missing);
@@ -197,7 +190,6 @@ public fn atomic_scratch_max_missing(ctx: WorkgroupContext) -> u32 {
 /// destination to zero before dispatch; read it after GPU completion. Only
 /// reporters using the same pool capacity may share this slot. Repeatable;
 /// clears neither value and does not publish other storage writes or completion.
-/// @scratch atomic
 @if(unrestricted_pointer_parameters)
 public fn atomic_scratch_report_exhaustion(
     destination: ptr<storage, atomic<u32>, read_write>,

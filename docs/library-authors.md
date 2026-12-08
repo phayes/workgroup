@@ -4,7 +4,7 @@ A library can borrow temporary regions from `workgroup::scratch` instead of
 declaring its own workgroup arrays. Its callers then size one shared buffer
 for the whole shader, and sequential calls to different libraries reuse the
 same memory. This page lists the rules a library must follow to share the
-pools safely, and how to check its resource declarations.
+pools safely.
 
 ## Choose a pool and document the capacity
 
@@ -65,56 +65,3 @@ balance every early return.
 
 Test repeated calls, nonzero offsets (a live parent region), exhaustion, and
 that a caller's live region survives your function.
-
-## Declare scratch use with `@scratch`
-
-End each public function's doc comment with an `@scratch` tag naming the pools
-it reaches, directly or through calls:
-
-```wesl
-/// Sums `value` across the workgroup.
-///
-/// Needs `WORKGROUP_SIZE` free ordinary scratch words.
-/// @scratch bits
-public fn workgroup_sum(value: u32, ctx: WorkgroupContext) -> u32 { ... }
-```
-
-`bits` is the ordinary pool and `atomic` the atomic pool; list both as
-`@scratch bits atomic`. A function that reaches neither has no tag. Reaching a
-pool's allocator counts, so a function that only acquires and releases is
-tagged too. A function that only receives a pointer to a caller's buffer
-describes that buffer in its contract instead of claiming a pool.
-
-## Check your scratch tags
-
-`workgroup::scratch_check::ScratchChecker` (feature `scratch-check`) links each
-module under every combination of the `subgroups` and
-`unrestricted_pointer_parameters` features, asks Naga which workgroup
-variables each public function reaches, and lists every function whose tag
-differs:
-
-```rust
-use wesl::resolver::{FileResolver, PackageResolver, Router};
-use workgroup::scratch_check::ScratchChecker;
-
-let mut packages = PackageResolver::new();
-packages.add_package(&workgroup::workgroup::PACKAGE);
-let mut router = Router::new();
-router.mount_resolver("package".parse()?, FileResolver::new("shaders"));
-router.mount_fallback_resolver(packages);
-
-let checker = ScratchChecker::new(router);
-for module in ["package::sums", "package::sort"] {
-    let report = checker.check_module(&module.parse()?)?;
-    assert!(report.mismatches.is_empty(), "{module}: {:?}", report.mismatches);
-}
-```
-
-Mount your sources as the local `package`, as when building them, so their
-`workgroup::...` imports resolve to the `workgroup` package. Malformed tags,
-link failures and validation failures are errors; wrong or missing tags are
-listed in `Report::mismatches`.
-
-The check proves which pools a function reaches. It does not check how much
-capacity it needs, how long its regions live, or that it synchronizes
-correctly; tests must cover those.

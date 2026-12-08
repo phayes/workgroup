@@ -29,11 +29,14 @@ scratch pools this package provides.
 
 ## Where to go next
 
+- [Rust Applications](rust-applications.md) and
+  [JS/TS Applications](js-ts-applications.md) show complete host examples, from
+  linking a shader to reading its output.
 - The [integration guide](integration.md) walks through an entry point and the
   host code that creates its pipeline.
 - The [host API](host-api.md) page lists the Rust helpers.
 - [Writing libraries on the scratch pools](library-authors.md) covers the
-  rules for sharing scratch memory and checking `@scratch` tags.
+  rules for sharing scratch memory.
 - The [WESL module reference](reference/README.md) summarizes each module. The
   doc comments in `shaders/` are the authoritative contracts.
 

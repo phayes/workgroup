@@ -4,36 +4,34 @@
 It aims to be a small foundational package that helps downstream shader
 libraries and applications coordinate shared workgroup configuration and memory.
 
-An application chooses the workgroup size and scratch capacities. Libraries
-use that same configuration and borrow temporary memory from shared pools.
-Sequential calls can reuse the same memory, while nested calls can keep their
-own regions live without overwriting one another.
+An application chooses the workgroup size and scratch capacities, which all downstream WESL dependencies use. 
+Workgroup scratch space is organized around shared arenas, allowing re-use of the same workgroup
+buffers across both kernel applications and dependencies, reducing workgroup memory pressure and allowing better occupancy. 
 
 The shader package has four modules:
 
 - [`context`](shaders/context.wesl): workgroup-size pipeline overrides,
   requirement checks, and invocation builtins passed through `WorkgroupContext`.
-- [`scratch`](shaders/scratch.wesl): shared ordinary and atomic scratch pools.
 - [`arena`](shaders/arena.wesl): stack allocation over workgroup arrays you
   declare yourself.
+- [`scratch`](shaders/scratch.wesl): shared ordinary and atomic scratch pools.
 - [`dispatch`](shaders/dispatch.wesl): dispatch sizing and item indexing.
 
 Collective algorithms such as reductions, scans, histograms, and sorting live
 in downstream libraries such as [Nibe](https://github.com/phayes/nibe).
 The APIs here are experimental and may change; the package is not published yet.
 
-## Use from a shader library
+## Shader Libraries
 
 Make this repository's `shaders/` modules available to your WESL linker as the
 `workgroup` package, and declare it as a dependency of your shader package.
 The application and all its libraries must resolve `workgroup` to the same
 module instance so they share one configuration and one set of scratch pools.
 
-Import `WORKGROUP_SIZE` instead of hard-coding a size, and accept a
-`WorkgroupContext` from the caller. Borrow scratch space for the duration of
-an operation, then release it. For example, a downstream module named
-`example::exchange` could exchange each invocation's value with its next
-neighbor:
+Import `WORKGROUP_SIZE`, and accept a `WorkgroupContext` from the caller. 
+Borrow scratch space for the duration of an operation, then release it. 
+For example, a downstream module named `example::exchange` could exchange 
+each invocation's value with its next neighbor:
 
 ```wesl
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
@@ -44,7 +42,6 @@ import workgroup::scratch::{scratch, scratch_acquire, scratch_release};
 /// Call collectively with the entry point's context.
 /// Needs WORKGROUP_SIZE free ordinary scratch words.
 /// Returns a placeholder on exhaustion; the caller must check the pool.
-/// @scratch bits
 public fn next_value(value: u32, ctx: WorkgroupContext) -> u32 {
     let first = scratch_acquire(WORKGROUP_SIZE, ctx);
     if first == ARENA_EXHAUSTED {
@@ -60,10 +57,6 @@ public fn next_value(value: u32, ctx: WorkgroupContext) -> u32 {
 }
 ```
 
-Acquisition returns the same offset to every invocation. Each invocation writes
-its own word; the barrier makes those writes available to its neighbors.
-Release synchronizes the workgroup before making the region available again.
-
 To compose safely with other libraries:
 
 - Every invocation must acquire and release in the same order, with the same
@@ -75,9 +68,6 @@ To compose safely with other libraries:
   `ARENA_EXHAUSTED`, which also signals a zero-length request.
 - Document the free capacity your function needs, including nested calls.
   Overlapping live regions add up; sequential calls reuse capacity.
-- Declare pool use with `@scratch bits`, `@scratch atomic`, or
-  `@scratch bits atomic`. These doc tags describe which pools a function
-  reaches, including through callees; they do not specify capacity.
 
 A library can also declare workgroup arrays sized by `WORKGROUP_SIZE`, or use
 `arena` to manage caller-owned arrays. The shared pools are useful when callers
@@ -100,15 +90,10 @@ size.
 See [writing libraries on the scratch pools](docs/library-authors.md) for
 borrowing regions, synchronization rules, and resource contracts.
 
-## Use from a shader kernel application
+## Kernel Applications
 
 The application owns the entry point, chooses pipeline constants, and passes
-`WorkgroupContext` to the libraries it calls. Use `public import` for
-host-configurable overrides; libraries use ordinary imports.
-
-This kernel calls the `example::exchange` function above. Dispatch one workgroup,
-provide at least `WORKGROUP_SIZE` output elements, and clear the `missing` storage
-atomic to zero before dispatch:
+`WorkgroupContext` to the libraries it calls. 
 
 ```wesl
 public import workgroup::context::WORKGROUP_SIZE;
@@ -133,14 +118,63 @@ fn main(ctx: WorkgroupContext) {
 }
 ```
 
-Set `WORKGROUP_SIZE` to a positive value such as 128 when creating the pipeline.
-The GPU supplies `ctx.index` from `local_invocation_index`. With sufficient
-scratch space, this example writes `1, 2, …, 127, 0`.
+## Host Applications
 
-WESL mangles imported override names, including public imports. Your host must
-use the **linked names** when supplying pipeline constants. Keep the entry
-point's workgroup dimensions consistent with the shared configuration, and
-check the device's invocation, dimension, and workgroup-storage limits.
+Set `WORKGROUP_SIZE` when creating the compute pipeline. The same value then
+configures the kernel and its shader dependencies. Use the override's name in
+the linked WGSL: the Rust and JS linkers use different naming conventions.
+
+### Rust
+
+The Rust WESL linker mangles imported overrides, including public imports.
+With its default `EscapeMangler`, set a workgroup size of 128 like this
+(`device` and the linked shader `module` already exist):
+
+```rust
+use wesl::{Mangler, mangler::EscapeMangler};
+
+let name = EscapeMangler.mangle(&"workgroup::context".parse()?, "WORKGROUP_SIZE");
+let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+    label: None,
+    layout: None,
+    module: &module,
+    entry_point: Some("main"),
+    compilation_options: wgpu::PipelineCompilationOptions {
+        constants: &[(name.as_str(), 128.0)],
+        ..Default::default()
+    },
+    cache: None,
+});
+```
+
+See [Rust Applications](docs/rust-applications.md) for a complete example using
+the optional Rust helpers to link, configure, dispatch, and read back results.
+
+### JS/TS
+
+The `wesl` npm linker's default naming keeps `WORKGROUP_SIZE` in this example.
+Given a WebGPU `device` and the result of `link()`:
+
+```ts
+import { createShaderModule } from "wesl";
+
+const module = createShaderModule(linked, device);
+const pipeline = device.createComputePipeline({
+  layout: "auto",
+  compute: {
+    module,
+    entryPoint: "main",
+    constants: { WORKGROUP_SIZE: 128 },
+  },
+});
+```
+
+See [JS/TS Applications](docs/js-ts-applications.md) for a complete browser
+example, including loading this unpublished shader package and GPU readback.
+If you use a different linker or naming strategy, use its emitted override name.
+
+For the kernel above, dispatch one workgroup, bind at least 128 output elements,
+and clear the `missing` storage atomic before dispatch. 
 
 ### Choose the workgroup shape
 
@@ -227,9 +261,9 @@ workgroup = { path = "../workgroup" }
 wesl = "=0.6.0"
 ```
 
-Optional Cargo features are `wgpu` and `scratch-check`; both are off by default.
-They use the wgpu/Naga fork pinned in [Cargo.toml](Cargo.toml) for
-`unrestricted_pointer_parameters` support.
+The optional Cargo feature `wgpu` is off by default. It uses the wgpu/Naga fork
+pinned in [Cargo.toml](Cargo.toml) for `unrestricted_pointer_parameters`
+support.
 
 ### Register the shader package
 
@@ -282,56 +316,3 @@ With `features = ["wgpu"]`, `workgroup::wgpu` adds:
 The [host API](docs/host-api.md) and
 [integration guide](docs/integration.md#host-side) show pipeline creation,
 device-limit checks, and the exhaustion-readback sequence.
-
-### Check a downstream library's scratch declarations
-
-Enable `features = ["scratch-check"]` to use `ScratchChecker`. It links modules
-under each combination of the two WESL feature flags, uses Naga to determine
-which pools each public function reaches, and compares that with its `@scratch`
-doc tag:
-
-```rust
-use wesl::resolver::{FileResolver, PackageResolver, Router};
-use workgroup::scratch_check::ScratchChecker;
-
-let mut packages = PackageResolver::new();
-packages.add_package(&workgroup::workgroup::PACKAGE);
-let mut router = Router::new();
-router.mount_resolver("package".parse()?, FileResolver::new("shaders"));
-router.mount_fallback_resolver(packages);
-
-let checker = ScratchChecker::new(router);
-let report = checker.check_module(&"package::exchange".parse()?)?;
-assert!(report.mismatches.is_empty(), "{:?}", report.mismatches);
-```
-
-Run this against your downstream sources in a test or development tool. The
-checker verifies pool declarations; it does not prove capacity requirements,
-allocation lifetimes, or synchronization correctness.
-
-### Testing and documentation
-
-For development in this repository:
-
-```sh
-cargo test --all-features       # Rust tests; exhaustion_gpu needs a GPU
-cargo doc --all-features --open # Rust API documentation
-mdbook build                   # Book output: target/book/index.html
-```
-
-Shader tests live beside the modules as `*.test.wesl` and run separately with
-[niffer](https://github.com/phayes/niffer), configured by `niffer.toml`:
-
-```sh
-niffer check # Compile shader tests without a GPU
-niffer test  # Run shader tests on a GPU
-```
-
-`cargo test` does not run these shader tests. The entry points in
-`tests/shaders/` are additional examples; they are not currently linked or
-validated by the test suite.
-
-## License
-
-Licensed under either [Apache License, Version 2.0](LICENSE-APACHE) or the
-[MIT license](LICENSE-MIT), at your option.

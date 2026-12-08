@@ -1,0 +1,8 @@
+/* Match Nibe's single light theme and sidebar code sizing. */
+#mdbook-theme-toggle {
+    display: none;
+}
+
+#mdbook-sidebar code {
+    font-size: 1.5rem;
+}
