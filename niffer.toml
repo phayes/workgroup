@@ -1,0 +1,28 @@
+# Configure niffer to compile and run the `*.test.wesl` shader tests beside the
+# library modules in `shaders/`. From this directory, run `niffer check` to check
+# compilation without a GPU, or `niffer test` to run the tests on a GPU.
+# See the Testing section in README.md for more information.
+
+# Use `workgroup::` at the start of imports to access library code in tests.
+[library]
+name = "workgroup"
+
+# A workgroup is a group of GPU invocations that can share memory and synchronize.
+# Keep the library's WORKGROUP_SIZE equal to the number of invocations in each test
+# run so the library uses the size being tested.
+[workgroups]
+size_overrides = ["workgroup::context::WORKGROUP_SIZE"]
+
+# Test the library with subgroup features disabled. Both modes enable the
+# pointer-parameter feature required by the library functions being tested.
+[[modes]]
+name = "plain"
+features = { subgroups = false, unrestricted_pointer_parameters = true }
+
+# Also test with subgroup features enabled. Subgroups let smaller groups of GPU
+# invocations exchange data directly. This mode is skipped on GPUs that do not
+# support subgroups.
+[[modes]]
+name = "subgroups"
+features = { subgroups = true, unrestricted_pointer_parameters = true }
+subgroups = true

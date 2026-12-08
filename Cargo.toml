@@ -1,0 +1,40 @@
+[package]
+name = "workgroup"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Shared workgroup configuration, scratch memory and dispatch helpers for WESL compute shaders"
+readme = "README.md"
+keywords = ["wesl", "wgsl", "shader", "gpu", "compute"]
+categories = ["graphics", "rendering"]
+include = ["/src", "/shaders", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+# naga and wgpu come from a git fork (see below), so the crate cannot be
+# published until the features it needs ship in a crates.io release.
+publish = false
+
+[features]
+default = []
+## Host helpers for wgpu: limits checks, exhaustion-report buffers and subgroup setup.
+wgpu = ["dep:wgpu"]
+## `ScratchChecker`, which verifies `@scratch` doc tags against Naga's analysis.
+scratch-check = ["dep:naga"]
+
+[dependencies]
+wesl = "=0.6.0"
+# naga and wgpu come from the draft Naga inline pass (gfx-rs/wgpu#10355), which
+# adds WGSL's `unrestricted_pointer_parameters`. Both are pinned to the same
+# commit of the fork so only one copy of naga is built.
+naga = { git = "https://github.com/phayes/wgpu", rev = "2227b0f3898bc606d07ef5c5614961d49741beba", features = ["wgsl-in"], optional = true }
+wgpu = { git = "https://github.com/phayes/wgpu", rev = "2227b0f3898bc606d07ef5c5614961d49741beba", optional = true }
+
+[dev-dependencies]
+naga = { git = "https://github.com/phayes/wgpu", rev = "2227b0f3898bc606d07ef5c5614961d49741beba", features = ["wgsl-in"] }
+pollster = "1.0"
+
+[[test]]
+name = "exhaustion_gpu"
+required-features = ["wgpu"]
+
+[[test]]
+name = "scratch_check"
+required-features = ["scratch-check"]

@@ -1,0 +1,7 @@
+[book]
+title = "workgroup"
+src = "docs"
+
+[build]
+build-dir = "target/book"
+create-missing = false
