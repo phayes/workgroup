@@ -1,67 +1,141 @@
-# Writing libraries on the scratch pools
+# Reusable shader functions
 
-A library can borrow temporary regions from `workgroup::scratch` instead of
-declaring its own workgroup arrays. Its callers then size one shared buffer
-for the whole shader, and sequential calls to different libraries reuse the
-same memory. This page lists the rules a library must follow to share the
-pools safely.
+A function that borrows shared scratch can work alongside other libraries
+without reserving a permanent array for every operation. Its caller chooses
+the buffer capacity, passes the invocation context, and checks for allocation
+failure before using the results.
 
-## Choose a pool and document the capacity
+## A function that exchanges neighboring values
 
-- `scratch` holds ordinary `u32` words, sized by `SCRATCH_SIZE` (default
-  `4 * WORKGROUP_SIZE`).
-- `atomic_scratch` holds `atomic<u32>` words, sized by `ATOMIC_SCRATCH_SIZE`
-  (default 32).
+Save this as `exchange.wesl` in a shader package named `example`:
 
-Store other types through bitcasts. To avoid a known Apple Silicon compiler
-defect with two-word workgroup exchanges, store vector components in
-consecutive scalar words rather than declaring `vec2` workgroup arrays.
+```wesl
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
+import workgroup::arena::ARENA_EXHAUSTED;
+import workgroup::scratch::{scratch, scratch_acquire, scratch_release};
 
-Document the **free** capacity each public function needs, including what
-nested calls need. Sequential phases reuse capacity; live regions that overlap
-add together. Small algorithm-local variables, such as counters and
-publication slots, may stay in the library's own module; list them in its
-resource contract.
+/// Returns the next invocation's value, wrapping at the end of the workgroup.
+/// Every invocation must call with its unchanged entry-point context.
+/// Needs WORKGROUP_SIZE free ordinary scratch words; uses no atomic scratch.
+/// On allocation failure, returns zero and leaves the buffer's shortfall recorded.
+/// Check scratch_max_missing before using the result.
+public fn next_value(value: u32, ctx: WorkgroupContext) -> u32 {
+    let first = scratch_acquire(WORKGROUP_SIZE, ctx);
+    if first == ARENA_EXHAUSTED {
+        return 0u;
+    }
 
-## Acquire, borrow and release
+    scratch[first + ctx.index] = value;
+    workgroupBarrier();
+    let neighbor = (ctx.index + 1u) % WORKGROUP_SIZE;
+    let result = scratch[first + neighbor];
+    scratch_release(first, ctx);
+    return result;
+}
+```
 
-`scratch_acquire(length, ctx)` and `atomic_scratch_acquire(length, ctx)`
-reserve a region and return a workgroup-uniform offset. A zero-length request
-or one that does not fit returns `ARENA_EXHAUSTED` without changing existing
-claims.
+The function uses the caller's workgroup size. Each invocation supplies one
+value; the returned value belongs to its next neighbor. Allocation returns
+the same offset to every invocation, so the failure branch is uniform and the
+whole workgroup returns together.
 
-- Every invocation must call acquire and release with the same arguments, in
-  workgroup-uniform control flow, passing the entry point's `ctx` unchanged.
-- Release successful claims in reverse acquisition order. Each acquire and
-  release uses two workgroup barriers.
-- Region contents are uninitialized when acquired.
-- After a failed acquisition, take a uniform path that neither indexes nor
-  releases the failed region. Results computed without the region must be
-  discarded; the shortfall the allocator recorded tells the caller so. Callers
-  check `scratch_max_missing(ctx)` before using results.
+The caller might already hold a scratch region. Adding `first` to every
+access makes this function work at any allocation offset. It releases only
+the region it acquired, leaving the caller's earlier allocation intact.
 
-A caller can keep a region live across calls to your library; your function
-allocates after it. Helpers that work on the same operation can borrow their
-caller's region by offset instead of allocating again. A borrower must finish
-before the owner releases the region.
+## Calling the function
 
-For counters that must persist across several calls, accept a pointer to a
-caller-owned atomic array (which may itself be a region of `atomic_scratch`)
-and let the caller acquire and release it. `workgroup::arena` offers the same
-allocator over arrays the caller declares.
+With the `example` and `workgroup` packages registered in the linker, this is
+a complete entry-point module:
 
-## Synchronize access and reuse
+```wesl
+public import workgroup::context::WORKGROUP_SIZE;
+public import workgroup::scratch::SCRATCH_SIZE;
+import workgroup::context::WorkgroupContext;
+import workgroup::scratch::scratch_max_missing;
+import example::exchange::next_value;
 
-1. Initialize every word before it is read.
-2. Separate writes and reads by different invocations with workgroup barriers.
-3. Protect a phase's last reads before another phase overwrites the region.
-4. Finish every invocation's accesses before releasing a region. Release
-   synchronizes workgroup memory, not storage-buffer writes.
+@group(0) @binding(0) var<storage, read_write> output: array<u32>;
+@group(0) @binding(1) var<storage, read_write> missing: atomic<u32>;
 
-Use `workgroupUniformLoad` for a published value that controls a branch or
-loop containing barriers; ordinary loads do not make a value
-workgroup-uniform. Keep allocation and release outside divergent branches, and
-balance every early return.
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn main(ctx: WorkgroupContext) {
+    let result = next_value(ctx.index, ctx);
+    let shortfall = scratch_max_missing(ctx);
+    if shortfall == 0u {
+        output[ctx.index] = result;
+    }
+    if ctx.index == 0u {
+        atomicMax(&missing, shortfall);
+    }
+}
+```
 
-Test repeated calls, nonzero offsets (a live parent region), exhaustion, and
-that a caller's live region survives your function.
+As in the [scratch example](scratch-memory.md), dispatch one workgroup, bind
+at least `WORKGROUP_SIZE` output words, and clear the report before dispatch.
+With 128 invocations and sufficient capacity, the output is `1, 2, …, 127, 0`.
+
+The application and all libraries must resolve `workgroup` to one package
+instance. For a Rust-packaged WESL library, include
+`&workgroup::workgroup::PACKAGE` in your `StaticPackage::dependencies`.
+
+## Memory across nested calls
+
+Document how much **free** space your function needs at entry. Include space
+used by nested calls while your own allocations remain live. If your function
+holds 128 words and calls a helper needing 256, its requirement is 384 free
+words. Sequential phases that release their regions can reuse capacity.
+Pool-end claims round up to whole blocks, so state those requirements in
+blocks or in rounded-up words.
+
+Pass an existing region to a helper by its offset and length.
+[`BufferSlice`](reference/arena.md#bufferslice) is a
+small descriptor for that purpose; it neither owns memory nor checks bounds.
+The owner releases the region after every borrower has finished.
+
+For data that must live across several calls, such as counters or a
+collection, take the region from a buffer's pool end with
+`scratch_pool_acquire` or `atomic_scratch_pool_acquire`. Pool regions can be
+released in any order, so they need not nest inside the stack regions
+around them. Alternatively, let the caller own the region and pass it to
+those operations. A pointer-based interface may need the optional
+[pointer-parameter feature](compatibility.md#pointer-parameters).
+The [`arena` module](reference/arena.md) provides the same stack and pool
+allocator for arrays the caller declares.
+
+Small private workgroup variables can still belong to your module. Include
+their storage cost in your documentation so the application can account for
+them alongside the scratch buffers.
+
+## Synchronization inside a function
+
+Every invocation must participate in acquisition, release, and reporting in
+the same order. Use identical lengths and offsets, and pass each invocation's
+entry-point context unchanged. Release successful stack allocations in
+reverse order, and every pool allocation exactly once, including on
+early-return paths. A failed allocation needs no release.
+
+Initialize memory before reading it. Put a workgroup barrier between one
+invocation's writes and another's reads. If a later phase overwrites the same
+region, protect the previous phase's last reads with another barrier.
+
+When a value in workgroup memory controls a branch or loop containing
+collectives, read it with `workgroupUniformLoad` so WGSL's uniformity analysis
+can establish that every invocation receives the same value. Allocation offsets and `*_max_missing` results are
+already workgroup-uniform.
+
+## What callers need to know
+
+A public function's documentation should state its participation rules,
+workgroup-size requirements, peak free capacity in each scratch buffer, and any private
+workgroup storage. Explain who owns borrowed regions and what the function
+returns on exhaustion.
+
+If your algorithm needs dimensions or a power-of-two total, put the relevant
+[workgroup check](integration.md#workgroup-requirements) in the function that
+needs it. Document the requirement so host applications can validate it too.
+
+Check repeated calls, calls while a parent allocation is live, and allocation
+failure. Verify that your function preserves the parent's region and restores
+the available capacity when it returns. These cases expose bugs that a single
+successful call at offset zero can miss.

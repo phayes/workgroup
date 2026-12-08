@@ -1,14 +1,26 @@
-# Rust Applications
+# Rust and wgpu
 
-This example links a WESL kernel, sets `WORKGROUP_SIZE` to 128, dispatches enough
-workgroups for 1,000 output elements, and reads the results back with wgpu. It
-uses the optional Rust helpers to generate linked override names and check
-configuration limits.
+This application writes the numbers `0` through `999` into a GPU buffer, reads
+them back, and checks the result. It uses 128 invocations per workgroup and
+eight workgroups. The final 24 invocations have no output element and skip
+their writes.
 
-## Set up the application
+You will need a local checkout of `workgroup` and a GPU backend supported by
+the repository's pinned wgpu version. This example uses no optional WESL
+features and no scratch memory.
 
-Create a binary crate beside your `workgroup` checkout. Use these dependencies
-in its `Cargo.toml`, adjusting the local path as needed:
+## Project files
+
+Create a binary crate beside your `workgroup` checkout. Its files will be:
+
+```text
+workgroup-example/
+  Cargo.toml
+  shaders/main.wesl
+  src/main.rs
+```
+
+Use this `Cargo.toml`, adjusting the path to your checkout:
 
 ```toml
 [package]
@@ -23,13 +35,13 @@ pollster = "1.0"
 wgpu = { git = "https://github.com/phayes/wgpu", rev = "2227b0f3898bc606d07ef5c5614961d49741beba" }
 ```
 
-The `workgroup` crate is not published yet. Use the same wgpu revision as this
-repository so the helper functions and your application use compatible types.
-The kernel below needs neither subgroups nor unrestricted pointer parameters.
+The `workgroup` Cargo feature `wgpu` enables the host helpers used below. The
+application and crate use the same wgpu revision so their types agree. The
+package is not published yet, so this example uses a path dependency.
 
-## Write the kernel
+## The shader
 
-Save this as `shaders/main.wesl` in the application:
+Save this as `shaders/main.wesl`:
 
 ```wesl
 public import workgroup::context::WORKGROUP_SIZE;
@@ -46,14 +58,23 @@ fn main(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
 }
 ```
 
-The dispatch is one-dimensional. Its last workgroup may extend past the end
-of the buffer, so the kernel checks each index before writing. If you add
-collective library calls, keep every invocation participating and bounds-check
-only the individual buffer accesses.
+`WORKGROUP_SIZE` comes from the shared package and will be set to 128 at
+pipeline creation. The GPU supplies `ctx.index`, which runs from 0 to 127
+within each workgroup. Multiplying the workgroup's X index by 128 gives the
+start of its output block.
 
-## Link, configure, and run
+The bounds check matters for the last workgroup: it starts at element 896,
+but the output stops at 999. Only the first 104 invocations in that workgroup
+write. This shader uses a one-dimensional dispatch.
 
-Save this as `src/main.rs`:
+## The application
+
+Save this as `src/main.rs`. Run it from the crate with `cargo run`.
+
+The program first registers the WESL package and links the shader. It then
+creates a device and a pipeline configured for 128 invocations. Finally, it
+binds the output buffer, dispatches eight workgroups, and copies the output
+into a buffer the CPU can map.
 
 ```rust
 use std::{error::Error, path::Path, sync::mpsc};
@@ -177,14 +198,25 @@ async fn run() -> Result<()> {
 }
 ```
 
-Run `cargo run` from the application directory. This submits eight workgroups
-of 128 invocations; the last 24 invocations skip their writes. The output is
-`0` through `999`.
+A successful run prints:
 
-`WorkgroupConfig::pipeline_constants` uses the defining module
-`workgroup::context` and the specified mangler to construct the override names.
-Use the same mangler when linking. If you prefer to configure the pipeline
-without this helper, construct the key directly:
+```text
+1000 values; first eight: [0, 1, 2, 3, 4, 5, 6, 7]
+```
+
+The assertion checks all 1,000 values. Mapping
+and polling wait for the GPU copy before the application reads the result.
+
+## A different workgroup size
+
+Change the Rust `WORKGROUP_SIZE` constant and run again. The same value feeds
+both pipeline creation and the dispatch calculation. The shader reads it as
+a pipeline override, so you can keep the linked shader module and create
+several pipelines with different sizes.
+
+`WorkgroupConfig::pipeline_constants` constructs the names that Rust WESL's
+mangler gives the imported overrides. If you configure constants by hand,
+construct the key with that same mangler:
 
 ```rust
 use wesl::{Mangler, mangler::EscapeMangler};
@@ -193,16 +225,15 @@ let name = EscapeMangler.mangle(&"workgroup::context".parse()?, "WORKGROUP_SIZE"
 let constants = [(name.as_str(), 128.0)];
 ```
 
-These are pipeline constants: changing them requires creating another pipeline,
-while the linked shader module can be reused.
+For a shaped workgroup, change the entry point to use the dimension overrides
+and use `WorkgroupConfig::dims(16, 8, 1)`. Adjust indexing and dispatching to
+match. [Workgroup size and context](integration.md) shows both configurations.
 
-## Configure dimensions and scratch space
+## Adding a library that uses scratch
 
-For an entry point using `@workgroup_size(WORKGROUP_SIZE_X, WORKGROUP_SIZE_Y,
-WORKGROUP_SIZE_Z)`, choose `WorkgroupConfig::dims(16, 8, 1)`. The total then
-derives to 128. Adjust the kernel's indexing and dispatch to match its shape.
-
-When a kernel uses shared scratch, configure only the pools it reaches:
+The index shader needs no workgroup storage. When you add a scratch-using
+function, configure its buffer and include its storage in the device-limit
+check. For a kernel using only ordinary scratch:
 
 ```rust
 use workgroup::config::{Pools, WorkgroupConfig};
@@ -217,12 +248,17 @@ workgroup::wgpu::check_limits(&config, bytes, &device.limits())?;
 let constants = config.pipeline_constants(&EscapeMangler)?;
 ```
 
-The index kernel above does not use scratch, so do not supply scratch overrides
-for it. Linkers may remove unused pools and their overrides.
+Do this only after the shader uses the buffer: linking can remove unused
+buffers and their overrides. The [scratch chapter](scratch-memory.md) provides a
+complete exchange shader, including its extra report binding. Its output and
+dispatch requirements differ from the index shader above.
 
-For the README's exchange kernel, bind both its output buffer and a cleared
-exhaustion-report buffer, and dispatch exactly one workgroup. See
-[exhaustion reporting and retry](integration.md#report-exhaustion-and-retry)
-for `ExhaustionReports` usage, and the [host API](host-api.md) for all optional
-Rust helpers. The [JS/TS Applications](js-ts-applications.md) chapter runs the
-same index kernel through browser WebGPU.
+If the new function contains barriers or other collective operations, every
+invocation must call it. Keep those calls outside per-item bounds checks;
+only the individual loads and stores should depend on whether an item exists.
+For a reduction, supply the neutral value for invocations beyond the buffer
+and have every invocation participate. See
+[participation and barriers](scratch-memory.md#participation-and-barriers).
+
+The [Rust helper reference](host-api.md) covers storage estimates, subgroup
+setup, and allocation-report readback.

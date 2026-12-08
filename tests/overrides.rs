@@ -281,7 +281,7 @@ fn entry_points_retain_only_used_pools() {
         workgroup_variables(&module),
         [
             ("scratch".to_owned(), 112),
-            ("scratch_arena".to_owned(), 16)
+            ("scratch_arena".to_owned(), 32)
         ]
     );
     assert!(!link(source, &[]).contains("atomic_scratch"));
@@ -346,6 +346,7 @@ fn storage_estimate_matches_linked_shader() {
         }";
     for config in [
         WorkgroupConfig::linear(5),
+        WorkgroupConfig::linear(128),
         WorkgroupConfig::linear(64)
             .with_scratch_words(3)
             .with_atomic_scratch_words(9),

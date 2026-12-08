@@ -1,11 +1,14 @@
-//! Workgroup and scratch configuration for one compute pipeline.
+//! Configure workgroup size and scratch memory for a compute pipeline.
 //!
-//! A [`WorkgroupConfig`] holds the values the host supplies when it creates a
-//! pipeline: the workgroup size, in one of the two modes that
-//! `workgroup::context` supports, and optional capacities for the two scratch
-//! pools in `workgroup::scratch`. It turns them into the pipeline constants the
-//! linked shader expects and checks, before pipeline creation, the requirements
-//! the shader would otherwise reject with a division-by-zero error.
+//! Use [`WorkgroupConfig`] to choose the workgroup dimensions and, optionally,
+//! the capacities of the `scratch` and `atomic_scratch` buffers. Capacities are
+//! in four-byte words. Match the size mode to the shader's entry point, then
+//! use [`WorkgroupConfig::pipeline_constants`] when creating the pipeline.
+//!
+//! [`WorkgroupConfig::validate`] checks that the workgroup total is nonzero
+//! and fits in a `u32`. Check any library-specific requirements separately,
+//! and use [`WorkgroupConfig::scratch_storage_bytes`] to help budget storage
+//! against the device's limits.
 //!
 //! ```
 //! use wesl::mangler::EscapeMangler;
@@ -21,12 +24,14 @@
 use std::fmt;
 use wesl::{Mangler, syntax::ModulePath};
 
-/// The default atomic scratch capacity in 4-byte words, matching the shader's
-/// `ATOMIC_SCRATCH_SIZE` default.
-pub const DEFAULT_ATOMIC_SCRATCH_WORDS: u32 = 32;
+/// Minimum default capacity of `atomic_scratch`, in four-byte words.
+/// The default is the larger of this value (32) and the workgroup's invocation
+/// count. An explicit capacity can be smaller.
+pub const MIN_DEFAULT_ATOMIC_SCRATCH_WORDS: u32 = 32;
 
-/// Bytes of allocator state each scratch pool adds to workgroup storage.
-pub const ARENA_METADATA_BYTES: u64 = 16;
+/// Allocator state per scratch buffer, in bytes (32).
+/// Include this in the workgroup storage budget in addition to the buffer's array.
+pub const ARENA_METADATA_BYTES: u64 = 32;
 
 /// How the entry point declares its workgroup size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,11 +50,12 @@ pub enum WorkgroupSize {
     },
 }
 
-/// Pipeline-creation values for `workgroup::context` and `workgroup::scratch`.
+/// Workgroup size and optional scratch capacities for one compute pipeline.
 ///
-/// Scratch capacities left as `None` keep the shader's defaults: four words
-/// per invocation for the ordinary pool and
-/// [`DEFAULT_ATOMIC_SCRATCH_WORDS`] for the atomic pool.
+/// A `None` capacity keeps the shader default: four words per invocation for
+/// `scratch`, and `max(32, WORKGROUP_SIZE)` words for `atomic_scratch`.
+/// Each word is four bytes. Choose capacities for peak simultaneous use of
+/// each buffer's stack and pool ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WorkgroupConfig {
     /// The workgroup size and the mode the entry point uses to declare it.
@@ -60,13 +66,16 @@ pub struct WorkgroupConfig {
     pub atomic_scratch_words: Option<u32>,
 }
 
-/// Which scratch pools a linked shader keeps. Linking removes a pool the shader
-/// never reaches, together with its override.
+/// Selects which scratch buffers to count in the workgroup storage budget.
+///
+/// Despite the historical name, each field selects a whole buffer, including
+/// its stack and pool ends. Select only buffers retained in the linked shader;
+/// linking removes unused buffers and their overrides.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Pools {
-    /// The ordinary pool, `scratch`.
+    /// Include `scratch` and its allocator state when true.
     pub ordinary: bool,
-    /// The atomic pool, `atomic_scratch`.
+    /// Include `atomic_scratch` and its allocator state when true.
     pub atomic: bool,
 }
 
@@ -124,13 +133,17 @@ impl WorkgroupConfig {
         }
     }
 
-    /// Returns this configuration with the ordinary pool set to `words` 4-byte words.
+    /// Sets the `scratch` buffer's total capacity to `words` four-byte words.
+    /// Both its stack and pool ends share this capacity. This replaces the default
+    /// of four words per invocation; it does not validate device limits.
     pub fn with_scratch_words(mut self, words: u32) -> Self {
         self.scratch_words = Some(words);
         self
     }
 
-    /// Returns this configuration with the atomic pool set to `words` 4-byte words.
+    /// Sets the `atomic_scratch` buffer's total capacity to `words` four-byte words.
+    /// Both its stack and pool ends share this capacity. This replaces the default
+    /// of `max(32, WORKGROUP_SIZE)` words; it does not validate device limits.
     pub fn with_atomic_scratch_words(mut self, words: u32) -> Self {
         self.atomic_scratch_words = Some(words);
         self
@@ -186,10 +199,11 @@ impl WorkgroupConfig {
         }
     }
 
-    /// The ordinary pool's capacity in 4-byte words: the override if set,
-    /// otherwise four words per invocation.
+    /// Returns the `scratch` capacity in four-byte words: the explicit value,
+    /// or four times the workgroup's invocation count when no value is set.
     ///
-    /// Fails with [`ConfigError::Overflow`] if the default does not fit in a `u32`.
+    /// Returns [`ConfigError::Overflow`] if computing the default overflows a `u32`.
+    /// An explicit value is returned unchanged; this does not validate the configuration.
     pub fn effective_scratch_words(&self) -> Result<u32, ConfigError> {
         match self.scratch_words {
             Some(words) => Ok(words),
@@ -197,27 +211,36 @@ impl WorkgroupConfig {
         }
     }
 
-    /// The atomic pool's capacity in 4-byte words: the override if set,
-    /// otherwise [`DEFAULT_ATOMIC_SCRATCH_WORDS`].
-    pub fn effective_atomic_scratch_words(&self) -> u32 {
-        self.atomic_scratch_words
-            .unwrap_or(DEFAULT_ATOMIC_SCRATCH_WORDS)
+    /// Returns the `atomic_scratch` capacity in four-byte words: the explicit
+    /// value, or the larger of the invocation count and
+    /// [`MIN_DEFAULT_ATOMIC_SCRATCH_WORDS`] (32) when no value is set.
+    ///
+    /// Returns [`ConfigError::Overflow`] if computing the default workgroup total
+    /// overflows a `u32`. An explicit value is returned unchanged; this does not
+    /// validate the configuration.
+    pub fn effective_atomic_scratch_words(&self) -> Result<u32, ConfigError> {
+        match self.atomic_scratch_words {
+            Some(words) => Ok(words),
+            None => Ok(self.total()?.max(MIN_DEFAULT_ATOMIC_SCRATCH_WORDS)),
+        }
     }
 
-    /// The pipeline constants for this configuration, as `(name, value)` pairs
-    /// for `wgpu::PipelineCompilationOptions::constants` or a similar API.
+    /// Returns `(name, value)` pairs for pipeline creation, for example through
+    /// `wgpu::PipelineCompilationOptions::constants`.
     ///
-    /// Names are mangled with `mangler`, which must be the mangler used to link
-    /// the shader (WESL's default is `wesl::mangler::EscapeMangler`).
-    ///
+    /// Use the same `mangler` used to link the shader, so the names match the
+    /// linked overrides. WESL's default is [`wesl::mangler::EscapeMangler`].
     /// Scalar mode supplies `WORKGROUP_SIZE`; dimensional mode supplies
-    /// `WORKGROUP_SIZE_X`, `_Y` and `_Z`. Scratch capacities are included only
-    /// when set. Pipeline creation rejects a constant whose override the linked
-    /// shader does not contain, and linking removes a scratch pool's override
-    /// when the shader never reaches that pool. So set a scratch capacity only
-    /// for pools the shader uses.
+    /// `WORKGROUP_SIZE_X`, `WORKGROUP_SIZE_Y`, and `WORKGROUP_SIZE_Z`.
     ///
-    /// Fails if [`Self::validate`] fails.
+    /// Scratch capacities are included only when explicitly set. Set them only
+    /// for buffers the linked shader uses: linking removes unused overrides,
+    /// and pipeline creation rejects constants with no matching override.
+    /// Pool block sizes are not included; the shader uses their defaults unless
+    /// you supply those overrides separately.
+    ///
+    /// Returns an error if [`Self::validate`] fails. This does not check scratch
+    /// capacities or device limits.
     pub fn pipeline_constants(
         &self,
         mangler: &impl Mangler,
@@ -226,7 +249,7 @@ impl WorkgroupConfig {
         let context = module_path("workgroup::context");
         let scratch = module_path("workgroup::scratch");
 
-        // Workgroup size, in the mode the entry point declares.
+        // Supply the size overrides for the entry point's selected mode.
         let mut constants = match self.size {
             WorkgroupSize::Linear(total) => {
                 vec![(mangler.mangle(&context, "WORKGROUP_SIZE"), f64::from(total))]
@@ -238,7 +261,7 @@ impl WorkgroupConfig {
             ],
         };
 
-        // Scratch capacities that were explicitly set.
+        // Leave shader defaults in place unless a capacity was explicitly set.
         if let Some(words) = self.scratch_words {
             constants.push((mangler.mangle(&scratch, "SCRATCH_SIZE"), f64::from(words)));
         }
@@ -251,15 +274,16 @@ impl WorkgroupConfig {
         Ok(constants)
     }
 
-    /// Workgroup storage in bytes used by the scratch pools in `pools`: each
-    /// pool's array plus its [`ARENA_METADATA_BYTES`] of allocator state, with
-    /// each variable rounded up to 16 bytes as devices count it.
+    /// Returns the workgroup storage cost, in bytes, of the buffers selected by
+    /// `pools`. Each selected buffer contributes its array size rounded up to
+    /// 16 bytes, plus [`ARENA_METADATA_BYTES`] (32) bytes of allocator state.
+    /// The stack and pool ends share that array and state.
     ///
-    /// Add the shader's other workgroup variables before comparing the total
-    /// with the device's `max_compute_workgroup_storage_size`.
+    /// Add the shader's other workgroup variables, each rounded up to 16 bytes,
+    /// before comparing with the device's `max_compute_workgroup_storage_size`.
     ///
-    /// Fails with [`ConfigError::Overflow`] if the default ordinary capacity does
-    /// not fit in a `u32`.
+    /// Returns [`ConfigError::Overflow`] if computing a selected buffer's default
+    /// capacity overflows a `u32`. This does not validate device limits.
     pub fn scratch_storage_bytes(&self, pools: Pools) -> Result<u64, ConfigError> {
         let mut bytes = 0;
         if pools.ordinary {
@@ -267,7 +291,7 @@ impl WorkgroupConfig {
                 round_up_16(u64::from(self.effective_scratch_words()?) * 4) + ARENA_METADATA_BYTES;
         }
         if pools.atomic {
-            bytes += round_up_16(u64::from(self.effective_atomic_scratch_words()) * 4)
+            bytes += round_up_16(u64::from(self.effective_atomic_scratch_words()?) * 4)
                 + ARENA_METADATA_BYTES;
         }
         Ok(bytes)
@@ -346,10 +370,18 @@ mod tests {
     fn scratch_defaults_and_overrides() {
         let config = WorkgroupConfig::linear(128);
         assert_eq!(config.effective_scratch_words(), Ok(512));
-        assert_eq!(config.effective_atomic_scratch_words(), 32);
+        assert_eq!(config.effective_atomic_scratch_words(), Ok(128));
+        assert_eq!(
+            WorkgroupConfig::linear(7).effective_atomic_scratch_words(),
+            Ok(32)
+        );
         let config = config.with_scratch_words(100).with_atomic_scratch_words(7);
         assert_eq!(config.effective_scratch_words(), Ok(100));
-        assert_eq!(config.effective_atomic_scratch_words(), 7);
+        assert_eq!(config.effective_atomic_scratch_words(), Ok(7));
+        assert_eq!(
+            WorkgroupConfig::dims(65536, 65536, 1).effective_atomic_scratch_words(),
+            Err(ConfigError::Overflow)
+        );
         assert_eq!(
             WorkgroupConfig::linear(1 << 30).effective_scratch_words(),
             Err(ConfigError::Overflow)
@@ -400,12 +432,12 @@ mod tests {
             atomic: true,
         };
         assert_eq!(config.scratch_storage_bytes(none), Ok(0));
-        // 512 words = 2048 bytes, plus 16 bytes of arena state.
-        assert_eq!(config.scratch_storage_bytes(ordinary), Ok(2064));
-        // Plus 32 atomic words = 128 bytes and their 16 bytes of state.
-        assert_eq!(config.scratch_storage_bytes(both), Ok(2208));
-        // 3 words = 12 bytes, rounded up to 16.
+        // Ordinary buffer: 512 four-byte words + 32 bytes of state = 2080 bytes.
+        assert_eq!(config.scratch_storage_bytes(ordinary), Ok(2080));
+        // Both buffers: add 128 four-byte atomic words + 32 bytes of state = 2624 bytes.
+        assert_eq!(config.scratch_storage_bytes(both), Ok(2624));
+        // Round the 12-byte array up to 16, then add 32 bytes of state = 48 bytes.
         let odd = WorkgroupConfig::linear(1).with_scratch_words(3);
-        assert_eq!(odd.scratch_storage_bytes(ordinary), Ok(32));
+        assert_eq!(odd.scratch_storage_bytes(ordinary), Ok(48));
     }
 }

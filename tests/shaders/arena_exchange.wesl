@@ -18,7 +18,7 @@ var<workgroup> buffer: array<u32, WORKGROUP_SIZE>;
 @if(unrestricted_pointer_parameters)
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn main(ctx: WorkgroupContext) {
-    arena_init(&arena, WORKGROUP_SIZE, ctx);
+    arena_init(&arena, WORKGROUP_SIZE, 0u, ctx);
     let first = arena_acquire(&arena, WORKGROUP_SIZE, ctx);
     if first != ARENA_EXHAUSTED {
         buffer[first + ctx.index] = 10u + ctx.index;

@@ -1,10 +1,10 @@
-//! Configure groups of GPU threads, manage their shared temporary (scratch)
-//! memory, and calculate how many groups to launch in WESL compute shaders.
+//! Configure groups of GPU threads and share temporary (scratch) memory
+//! across WESL compute-shader libraries.
 //! Rust helpers let your application configure and run those shaders.
 //!
 //! Add [`workgroup::PACKAGE`] to your `wesl` compiler's dependencies, then
 //! import its shader modules as `workgroup::context`, `workgroup::arena`,
-//! `workgroup::scratch` and `workgroup::dispatch`:
+//! and `workgroup::scratch`:
 //!
 //! ```
 //! let mut options = wesl::CompileOptions::default();
@@ -15,8 +15,6 @@
 //!
 //! - [`config`] validates workgroup and scratch memory sizes and prepares the
 //!   constants used to configure the shader.
-//! - [`dispatch`] calculates how many workgroups to launch for a job, matching
-//!   the shader's `workgroup::dispatch` functions.
 //! - [`exhaustion`] helps choose a larger capacity when a shader reports that
 //!   it ran out of scratch memory.
 //! - `wgpu`, available with the `wgpu` feature, checks GPU limits, reads scratch
@@ -24,7 +22,6 @@
 //!   groups of GPU threads can cooperate.
 
 pub mod config;
-pub mod dispatch;
 pub mod exhaustion;
 #[cfg(feature = "wgpu")]
 pub mod wgpu;
@@ -33,7 +30,7 @@ pub mod wgpu;
 /// `options.features.set(SUBGROUPS_FEATURE, true)`.
 ///
 /// Set it consistently for the whole linked shader. It selects code at link time
-/// and does not detect hardware: the device must also support subgroups.
+/// and requires subgroup support on the device.
 pub const SUBGROUPS_FEATURE: &str = "subgroups";
 
 /// The WESL feature flag that enables functions taking pointers to storage, such
@@ -55,13 +52,7 @@ pub mod workgroup {
     pub static MODULE: wesl::package::StaticPackageModule = wesl::package::StaticPackageModule {
         name: "workgroup",
         source: "",
-        submodules: &[
-            &context::MODULE,
-            &arena::MODULE,
-            &scratch::MODULE,
-            &dispatch::MODULE,
-            &internal::MODULE,
-        ],
+        submodules: &[&context::MODULE, &arena::MODULE, &scratch::MODULE],
     };
 
     /// The WESL module `workgroup::context`.
@@ -95,38 +86,5 @@ pub mod workgroup {
                 source: include_str!("../shaders/scratch.wesl"),
                 submodules: &[],
             };
-    }
-
-    /// The WESL module `workgroup::dispatch`.
-    pub mod dispatch {
-        /// Source of the WESL module `workgroup::dispatch`.
-        pub static MODULE: wesl::package::StaticPackageModule =
-            wesl::package::StaticPackageModule {
-                name: "dispatch",
-                source: include_str!("../shaders/dispatch.wesl"),
-                submodules: &[],
-            };
-    }
-
-    /// Internal helpers used by the other modules. Not part of the supported API.
-    pub mod internal {
-        /// The `workgroup::internal` module, which only holds submodules.
-        pub static MODULE: wesl::package::StaticPackageModule =
-            wesl::package::StaticPackageModule {
-                name: "internal",
-                source: "",
-                submodules: &[&integer::MODULE],
-            };
-
-        /// The WESL module `workgroup::internal::integer`.
-        pub mod integer {
-            /// Source of the WESL module `workgroup::internal::integer`.
-            pub static MODULE: wesl::package::StaticPackageModule =
-                wesl::package::StaticPackageModule {
-                    name: "integer",
-                    source: include_str!("../shaders/internal/integer.wesl"),
-                    submodules: &[],
-                };
-        }
     }
 }

@@ -1,57 +1,64 @@
 # workgroup
 
-`workgroup` is a small WESL package for coordinating compute-shader
-workgroups, plus a Rust crate of host-side helpers that go with it. It gives an
-application and every library it calls one shared answer to three questions:
+When several shader libraries run in the same compute workgroup, they need to
+agree on its size and share its limited temporary memory. `workgroup` is a WESL
+package that gives them a common configuration and reusable scratch buffers.
+The application chooses the sizes when it creates a pipeline. Library code
+uses those values without needing its own set of configuration options.
 
-- **How big is the workgroup?** `workgroup::context` holds the workgroup-size
-  pipeline overrides and `WorkgroupContext`, which carries each invocation's
-  index (and, with subgroups enabled, its subgroup ID and size) from the entry
-  point into library code.
-- **Where does temporary workgroup memory come from?** `workgroup::scratch`
-  provides two shared buffers, one of ordinary 4-byte words and one of atomic
-  words. Applications and libraries borrow regions of them in stack order, so
-  one buffer serves many callers instead of each library declaring its own.
-  `workgroup::arena` provides the same allocator over arrays you declare.
-- **How many workgroups should a dispatch launch?** `workgroup::dispatch`
-  sizes one-dimensional dispatches and maps invocations to item indices.
+For example, a kernel might call a reduction, then a sort. If each function
+borrows temporary memory and releases it before returning, both can use the
+same buffer. The application needs enough space for whichever operation uses
+more memory. If one calls the other while keeping its own allocation, it needs
+enough for both.
 
-Because these values are shared, a library written against this package adapts
-to whatever workgroup size the application picks, and rejects sizes it cannot
-handle when the pipeline is created.
+Reductions, scans, sorting, and other collective algorithms come from
+libraries such as [Nibe](https://github.com/phayes/nibe).
 
-## What is not here
+## Your first shader
 
-Collective algorithms, such as workgroup reductions, scans, broadcasts, votes,
-histograms and sorting, live in [Nibe](https://github.com/phayes/nibe), a
-general-purpose WESL library. Nibe's collectives borrow from the same kind of
-scratch pools this package provides.
+Start with [Rust and wgpu](rust-applications.md) for a complete example that
+writes 1,000 values on the GPU and reads them back. The
+[JavaScript and WebGPU](js-ts-applications.md) chapter shows the equivalent
+browser application and explains a known linker compatibility blocker.
 
-## Where to go next
+The package is experimental, its API may change, and it is not published yet.
+The examples use a local checkout. Rust host helpers are optional; the shader
+package can be used from any host language with a compatible WESL toolchain.
 
-- [Rust Applications](rust-applications.md) and
-  [JS/TS Applications](js-ts-applications.md) show complete host examples, from
-  linking a shader to reading its output.
-- The [integration guide](integration.md) walks through an entry point and the
-  host code that creates its pipeline.
-- The [host API](host-api.md) page lists the Rust helpers.
-- [Writing libraries on the scratch pools](library-authors.md) covers the
-  rules for sharing scratch memory.
-- The [WESL module reference](reference/README.md) summarizes each module. The
-  doc comments in `shaders/` are the authoritative contracts.
+This book assumes you can read a small WGSL compute shader and are familiar
+with buffers, bindings, and compute pipelines. WESL adds imports so a shader
+can use functions and declarations from other modules.
 
-## Using the package from Rust
+## How the pieces fit together
 
-Add the package to the `wesl` compiler's dependencies:
+The application owns the entry point and creates the pipeline. It sets the
+workgroup size, chooses scratch capacities, binds storage buffers, and submits
+the dispatch. Each *invocation* is one execution of the entry-point function;
+a *workgroup* is a group of invocations that can share workgroup memory and
+synchronize with barriers.
 
-```rust
-let mut options = wesl::CompileOptions::default();
-options.dependencies.push(&workgroup::workgroup::PACKAGE);
-```
+Inside the shader, `workgroup::context` supplies the shared size and
+`WorkgroupContext`, which carries each invocation's builtin inputs into library
+functions. `workgroup::scratch` supplies temporary memory. For an array you
+want to manage yourself, `workgroup::arena` supplies the same allocator
+separately: a stack end for temporary regions and a pool end for regions
+released in any order.
 
-With a custom resolver, register it with `wesl::resolver::PackageResolver`
-instead. A WESL package that depends on `workgroup` lists
-`&workgroup::workgroup::PACKAGE` in its own `StaticPackage::dependencies`.
+The application and every shader dependency must resolve `workgroup` to the
+same package instance. That is how they share one configuration and one pair
+of scratch buffers. The getting-started examples show how to register it.
 
-The crate is not published yet: it depends on a fork of wgpu and Naga for
-WGSL's `unrestricted_pointer_parameters` language feature.
+## Beyond the first example
+
+[Workgroup size and context](integration.md) explains pipeline configuration
+and passing builtin inputs to functions. [Shared scratch memory](scratch-memory.md)
+walks through exchanging values between invocations, followed by
+[allocation failures and retries](exhaustion.md).
+
+If you are building a library for other shaders,
+[reusable shader functions](library-authors.md) explains how to share memory
+with callers and document your function's requirements.
+
+Use the [shader reference](reference/index.md) and [Rust helper reference](host-api.md)
+when you need a particular signature, default, or precondition.

@@ -1,10 +1,14 @@
-//! Choosing a larger scratch capacity after an exhaustion report.
+//! Choose a scratch capacity for retrying after an allocation failure.
 //!
-//! Each scratch pool and custom arena records its largest **shortfall**: how
-//! many more words (or elements) its largest failed request needed. Shaders
-//! publish it with the `*_report_exhaustion` functions; the host reads it back
-//! and retries with more capacity. The shortfall is a lower bound: a failed
-//! attempt may have skipped later allocations, so a retry can report again.
+//! Each scratch buffer or custom arena records its largest allocation
+//! shortfall: the extra words (or array elements) a failed request needed.
+//! Have the shader report it, read it back after GPU completion, and pass it
+//! to [`next_capacity`] to choose a larger capacity within your limit.
+//!
+//! Discard results that depend on failed allocations. A larger capacity does
+//! not guarantee a successful retry: the attempt may have skipped later
+//! requests, and pool allocations also depend on contiguous free blocks,
+//! block size, and the 64-block limit.
 
 use std::fmt;
 
@@ -29,20 +33,23 @@ impl fmt::Display for CapacityError {
 
 impl std::error::Error for CapacityError {}
 
-/// Returns the capacity to retry with after an attempt with `current` capacity
-/// reported `shortfall`: `current + shortfall`. Both are in the pool's units,
-/// 4-byte words for the built-in scratch pools.
+/// Returns `current + shortfall` as a capacity to try next, or
+/// [`CapacityError::ExceedsLimit`] if that sum exceeds `max`.
+/// All three arguments use the same units: four-byte words for the built-in
+/// scratch buffers, or array elements for a custom arena.
 ///
-/// A `shortfall` of zero means the attempt succeeded and returns `current`.
+/// A zero shortfall leaves the capacity unchanged, provided `current <= max`.
+/// It means no nonzero allocation failure was reported; it does not by itself
+/// confirm that the computation succeeded.
 ///
-/// `max` is the largest capacity the caller can use, for example what fits in
-/// the device's workgroup storage limit after the shader's other workgroup
-/// variables. Fails if the new capacity exceeds `max`.
+/// Choose `max` from the capacity you can afford after accounting for the
+/// shader's other workgroup storage. A retry can still fail and report another
+/// shortfall; see the module documentation for pool allocation limits.
 ///
 /// ```
 /// use workgroup::exhaustion::next_capacity;
 ///
-/// // A 512-word pool with 480 words live failed a 96-word request: 64 missing.
+/// // With 480 of 512 words in use, a 96-word stack request is 64 words short.
 /// assert_eq!(next_capacity(512, 64, 4096), Ok(576));
 /// ```
 pub fn next_capacity(current: u32, shortfall: u32, max: u32) -> Result<u32, CapacityError> {

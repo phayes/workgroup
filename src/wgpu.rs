@@ -154,21 +154,27 @@ impl fmt::Display for ReadError {
 
 impl std::error::Error for ReadError {}
 
-/// A storage buffer of `atomic<u32>` exhaustion-report slots and the readback
-/// buffer that brings them to the host.
+/// Storage and readback buffers for allocation-failure reports from the GPU.
 ///
-/// Each slot receives the largest shortfall of one scratch pool or custom arena
-/// through the shader's `*_report_exhaustion` functions, which need the
-/// `unrestricted_pointer_parameters` WESL feature. Bind [`Self::buffer`] as
-/// `var<storage, read_write> reports: array<atomic<u32>, N>` and give each
-/// independently configured arena its own slot. Per attempt:
+/// Bind [`Self::buffer`] as
+/// `var<storage, read_write> reports: array<atomic<u32>, N>`. Give each scratch
+/// buffer or independently sized custom arena its own slot. Workgroups using
+/// the same capacity and units can share a slot: `atomicMax` keeps the largest
+/// reported shortfall. The shader's `*_report_exhaustion` helpers require the
+/// `unrestricted_pointer_parameters` WESL feature.
 ///
-/// 1. [`Self::clear`] before the compute pass, on the same encoder.
-/// 2. [`Self::copy_to_readback`] after the pass ends.
-/// 3. Submit, then [`Self::read`] with that submission.
+/// For each attempt:
 ///
-/// A zero slot means no exhaustion. A nonzero slot is a shortfall to pass to
-/// [`crate::exhaustion::next_capacity`]; discard that attempt's results.
+/// 1. Call [`Self::clear`] before the compute pass, on the same encoder.
+/// 2. Have every workgroup report, including on allocation-failure paths.
+/// 3. Call [`Self::copy_to_readback`] after the pass ends.
+/// 4. Submit the commands, then call [`Self::read`] with that submission.
+///
+/// A zero slot means no nonzero allocation failure was reported. A nonzero
+/// slot gives the shortfall in words for scratch buffers, or elements for a
+/// custom arena. Discard results that depend on failed allocations and use
+/// [`crate::exhaustion::next_capacity`] to choose a capacity for retrying.
+/// Increasing capacity alone may not resolve pool fragmentation or block limits.
 pub struct ExhaustionReports {
     reports: ::wgpu::Buffer,
     readback: ::wgpu::Buffer,

@@ -1,44 +1,55 @@
-# Known issues
+# Troubleshooting
 
-## Naga Metal workgroup initialization name collision
+Start with the symptom below. Compiler-specific notes describe the versions
+and platforms where each problem was reproduced.
 
-**Platforms:** Naga 30.0.2 and the pinned Naga commit `2227b0f` (MSL backend).
-Reproduced on Apple M1 Max, macOS 26.7.3.
+## Division by zero during pipeline creation
 
-**Status:** open.
+A workgroup requirement may have failed. Check that you supplied a positive
+total, or positive dimensions for a dimensional entry point. If a function
+requires a power-of-two total, a size such as 96 will fail even though it is
+a valid size for other shaders.
 
-A compute entry point that takes `WorkgroupContext` can fail Metal
-compilation if another function has a parameter named `index`. Naga renames
-the flattened `local_invocation_index` parameter but uses the old name when it
-initializes workgroup memory, so Metal reports an undeclared identifier
-`index`. The WGSL itself is valid.
+The shader's requirement checks use division by zero to reject incompatible
+pipeline constants. In Rust, call `WorkgroupConfig::validate()` and the
+relevant `require_*` methods before pipeline creation for a readable error.
+See [workgroup requirements](integration.md#workgroup-requirements).
 
-**Workaround:** rename the colliding parameter in your helper, for example to
-`slot`. Nibe's
-[write-up](https://github.com/phayes/nibe/tree/master/docs/dev/issues/naga-msl-workgroup-init-name)
-has a standalone reproducer.
+## An override name is unknown
 
-## Unsigned division of large constants on Apple Silicon
+Use the name in the linked WGSL. Rust's default `EscapeMangler` renames
+imported overrides even when they are publicly imported. `pipeline_constants`
+constructs those names for you when given the same mangler as the compiler.
 
-**Platforms:** Metal on Apple Silicon. Observed on an Apple M1 Max with macOS
-26.5.2 and 26.7.3.
+Also check whether the shader uses the corresponding scratch buffer. Linking
+can remove an unused buffer and its size override; omit that capacity from the
+host configuration. See [pipeline constants](integration.md#pipeline-constants-on-the-host).
 
-**Status:** open in Apple's shader compiler. This package works around it;
-your own shader code is still affected.
+## A nonzero scratch report
 
-Apple's Metal compiler can return a wrong result for `u32` division (`/`) or
-remainder (`%`) when the dividend is a constant the compiler can see, from
-`4294967168` upward, and the divisor is known only at run time. For example,
-`4294967291u / d` with `d == 1u` has returned `4294967294`. A constant reaches
-a function when a caller passes a literal and the call is inlined.
+At least one nonzero allocation did not fit. Discard the attempt's results,
+increase the relevant capacity within device limits, and restore modified
+input state before retrying. A report gives the additional words needed by a
+failed allocation. See [allocation failures and retries](exhaustion.md).
 
-**In this package:** `dispatch_size_1d` divides through an internal helper
-that halves the dividend first, so it never divides a value of 2^31 or more.
-Without the workaround, `dispatch_size_1d(4294967168u, 1u, 7u)` returned
-`(7, 7, 87652394)` instead of `(7, 7, 87652392)`.
+## JavaScript linking fails at `public`
 
-**In your code:** avoid constant dividends of `4294967168` or more with
-run-time divisors, or add a zero the shader reads at run time, such as one
-from a uniform buffer, to the dividend. Nibe's
-[investigation](https://github.com/phayes/nibe/tree/master/docs/dev/issues/metal-u32-divmod)
-has the reproductions and probe results.
+The book's recorded test with `wesl` 0.7.31 rejected this package's visibility
+qualifiers. The [browser example](js-ts-applications.md) is blocked at shader
+linking with that version even if TypeScript checking and bundling succeed.
+It requires a linker that supports the package's syntax.
+
+## Metal reports an undeclared `index`
+
+This was reproduced with Naga 30.0.2 and the pinned Naga commit `2227b0f`
+(MSL backend), on an Apple M1 Max running macOS 26.7.3.
+
+A compute entry point taking `WorkgroupContext` can fail Metal compilation
+when another function has a parameter named `index`. Naga renames the
+flattened `local_invocation_index` parameter, then uses the old name when
+initializing workgroup memory. The WGSL is valid, but Metal sees an undeclared
+identifier.
+
+Rename the colliding helper parameter, for example to `slot`. Nibe's
+[issue write-up](https://github.com/phayes/nibe/tree/master/docs/dev/issues/naga-msl-workgroup-init-name)
+contains a standalone reproducer. This repository records the issue as open.

@@ -1,18 +1,18 @@
-# JS/TS Applications
+# JavaScript and WebGPU
 
-This example uses the `wesl` npm linker and browser WebGPU to run the same
-index kernel as [Rust Applications](rust-applications.md). It sets
-`WORKGROUP_SIZE` to 128, writes 1,000 elements, and reads the results back.
-The application uses Vite to load WESL source files as strings.
+This chapter shows the browser equivalent of the [Rust example](rust-applications.md):
+a shader writes `0` through `999`, and the application reads and checks the
+values. Vite loads the WESL files as strings; the `wesl` library links them
+before WebGPU creates the pipeline.
 
-The JS linker currently rejects this package's `public` qualifiers (verified
-with `wesl` 0.7.31). The example keeps the intended WESL syntax and will need
-that linker support before it can run. Its TypeScript and Vite build can still
-be checked independently.
+**Shader linking is blocked with the tested `wesl` 0.7.31 release.** It rejects
+this package's `public` qualifiers. The source below preserves the intended
+WESL syntax and needs a compatible linker to run. TypeScript checking and bundling can run independently. Verifying GPU
+execution requires a compatible shader linker. Use the Rust tutorial for the book's runnable starting point.
 
-## Set up the application
+## Project files
 
-In a new application directory:
+In a new application directory, install the dependencies:
 
 ```sh
 npm init -y
@@ -20,11 +20,14 @@ npm install wesl
 npm install --save-dev vite typescript @webgpu/types
 ```
 
-Copy this repository's `shaders/` directory into
-`vendor/workgroup/` in the application, keeping its subdirectories. This is a
-local source dependency: `workgroup` is not published as an npm package yet.
-When updating it, replace the whole directory so all modules come from the
-same revision.
+The `wesl` command above installs the registry's default version; the recorded
+compatibility result applies specifically to 0.7.31. Check support for the
+package's syntax in the version you use.
+
+Copy this repository's `shaders/` directory to `vendor/workgroup/`, preserving
+all subdirectories. Keep that directory separate from your application's
+`shaders/main.wesl`. When updating the dependency, replace the whole vendor
+directory so its modules come from one revision.
 
 Create `index.html`:
 
@@ -40,7 +43,7 @@ Create `index.html`:
 </html>
 ```
 
-Create `tsconfig.json` for type checking:
+Create `tsconfig.json`:
 
 ```json
 {
@@ -58,13 +61,13 @@ Create `tsconfig.json` for type checking:
 }
 ```
 
-For plain JavaScript, use `main.js`, update the script path in `index.html`,
-and remove the `<string>` type argument from `import.meta.glob` below. The
-remaining application code is also valid JavaScript.
+For plain JavaScript, name the application file `main.js`, update the HTML
+script path, and remove the `<string>` type argument from `import.meta.glob`.
+The rest of the application code is also JavaScript.
 
-## Write the kernel
+## The shader
 
-Save this as `shaders/main.wesl` in the application:
+Save this as `shaders/main.wesl`:
 
 ```wesl
 public import workgroup::context::WORKGROUP_SIZE;
@@ -81,14 +84,20 @@ fn main(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
 }
 ```
 
-This example uses a one-dimensional dispatch. All invocations receive the same
-pipeline configuration; each has its own `ctx.index`. The bounds check skips
-writes beyond the buffer's length. If you add collective operations, keep
-those calls outside branches that only some invocations take.
+The host will set `WORKGROUP_SIZE` to 128. Each workgroup writes one block of
+128 elements; `ctx.index` selects the element inside that block. The last
+workgroup reaches past the 1,000-element buffer, so the shader checks the
+index before writing. No scratch buffers or optional shader features are used.
 
-## Link, configure, and run
+## The application
 
-Save this as `main.ts`:
+Save this as `main.ts`. The source map keeps each vendor module's path intact
+so imports such as `workgroup::context` resolve correctly. The library is
+passed to the linker's `libs` option.
+
+After linking, the program creates a pipeline, binds an output buffer,
+dispatches eight workgroups, and copies the results to a mappable buffer.
+The `link()` call is where the tested linker version fails.
 
 ```ts
 import { createShaderModule, link } from "wesl";
@@ -192,65 +201,62 @@ async function run(elementCount = 1_000) {
 run().catch(console.error);
 ```
 
-Run `npx tsc` to check the TypeScript, then `npx vite` and open its localhost
-URL in a WebGPU-capable browser. WebGPU requires a secure context, such as
-localhost or HTTPS. The console should show 1,000 values beginning with
-`0, 1, 2, 3, 4, 5, 6, 7`. Eight workgroups launch 1,024 invocations; the final
-24 skip their writes.
+Run `npx tsc` to check the TypeScript, then `npx vite` to serve the application.
+WebGPU needs a secure context such as localhost or HTTPS and a browser with
+WebGPU support.
 
-The package is passed through the linker's `libs` option with its module paths
-intact. See the [WESL link API](https://js.wesl-lang.dev/interfaces/LinkParams)
-and [bundle format](https://js.wesl-lang.dev/interfaces/WeslBundle) for other
-ways to supply sources. WESL also supports
-[bundler integration](https://wesl-lang.dev/docs/Getting-Started-JavaScript)
-if you prefer to move linking into the build.
+Once shader linking is supported, a successful run should log 1,000 values
+beginning with `0, 1, 2, 3, 4, 5, 6, 7`. The code checks every returned value.
+Mapping the readback buffer waits for the submitted copy; copying the mapped
+data before unmapping preserves it for JavaScript to use.
 
-## Override names and pipeline configuration
+## Pipeline constants
 
-The default JS linker keeps `WORKGROUP_SIZE` in this example. A different
-mangler or name collision can change emitted identifiers; inspect `linked.dest`
-when integrating a different toolchain. WGSL generated by Rust's
-`EscapeMangler` uses different names, even if loaded from JavaScript.
+Set workgroup size through the WebGPU pipeline's `compute.constants` property.
+The WESL linker's separate `constants` option supplies shader `const` values
+through a virtual library.
 
-Supply overrides through the WebGPU pipeline's
-[`compute.constants`](https://developer.mozilla.org/en-US/docs/Web/API/GPUDevice/createComputePipeline)
-property. The WESL linker's own `constants` option injects shader `const` values
-through a virtual library; it does not set this package's pipeline overrides.
-Create a new pipeline to change the size, and use the same size to compute the
-dispatch count.
+The example uses `WORKGROUP_SIZE` as its constant key, following the default
+JS naming behavior. Inspect `linked.dest` for the emitted name when using a
+different mangler or when names collide. WGSL produced by Rust's
+`EscapeMangler` uses different names even when loaded from JavaScript.
 
-For a dimensional entry point, expose `WORKGROUP_SIZE_X`, `WORKGROUP_SIZE_Y`,
-and `WORKGROUP_SIZE_Z`, then use:
+Create another pipeline to change the size, and use the same size when
+calculating dispatch counts. For an entry point with dimension overrides:
 
 ```ts
 const constants = { WORKGROUP_SIZE_X: 16, WORKGROUP_SIZE_Y: 8 };
 ```
 
-Z defaults to one. Leave `WORKGROUP_SIZE` unset so it derives to 128, and adjust
-the entry point's indexing and dispatch for the shape you chose.
+Z defaults to one. Leave `WORKGROUP_SIZE` unset so the total derives to 128.
+The shader's attribute, indexing, and dispatch must match that shape; see
+[workgroup size and context](integration.md).
 
-## Shared scratch and exhaustion reports
+## A shader that uses scratch
 
-When a kernel reaches shared scratch, it can expose `SCRATCH_SIZE` and
-`ATOMIC_SCRATCH_SIZE` and set those pipeline constants too. Capacities are in
-4-byte words. Defaults are `4 * WORKGROUP_SIZE` ordinary words and 32 atomic
-words; only configure pools retained in the linked shader. The index kernel
-above uses neither pool, so it needs no scratch constants.
+A scratch-using entry point can expose `SCRATCH_SIZE` or `ATOMIC_SCRATCH_SIZE`
+and set those pipeline constants too. Configure only buffers that survive
+linking. The index shader above uses neither buffer.
 
-Check `device.limits.maxComputeWorkgroupStorageSize` against all workgroup
-storage. Each used scratch pool needs its array, rounded up to 16 bytes, plus
-16 bytes of allocator metadata. Include any other workgroup variables as well.
+Check all workgroup storage against
+`device.limits.maxComputeWorkgroupStorageSize`. Count each used buffer's array,
+rounded up to 16 bytes, plus 32 bytes of allocator state. Include the shader's
+other workgroup variables as well. [Shared scratch memory](scratch-memory.md)
+explains capacity and provides a complete exchange shader.
 
-For the README's exchange kernel, bind an output buffer of at least
-`WORKGROUP_SIZE` words and a four-byte storage report buffer, and dispatch one
-workgroup. Clear the report with `encoder.clearBuffer(report)` before the pass
-(the buffer needs `COPY_DST` usage), then copy it to a `MAP_READ` buffer after
-the pass as above (requiring `COPY_SRC` on the report). Read the report as a
-`u32`. If nonzero, discard that attempt's output and retry with a larger
-`SCRATCH_SIZE` in a new pipeline, resetting any modified application state.
+That exchange needs an additional four-byte storage report buffer and exactly
+one workgroup. Give the report buffer `COPY_DST` and `COPY_SRC` usages, clear
+it before the pass, and copy it to a readback buffer afterward. Read it as a
+`u32`; a nonzero value means the attempt's output must be discarded. See
+[allocation failures and retries](exhaustion.md) before implementing a retry.
 
-The [integration guide](integration.md#report-exhaustion-and-retry) explains
-shortfalls and repeated retries. These examples leave both optional WESL
-feature flags disabled; enabling a flag also requires the corresponding WGSL
-and device support described in the
-[integration guide](integration.md#pass-workgroupcontext-to-library-code).
+## Other integration options
+
+The [WESL link API](https://js.wesl-lang.dev/interfaces/LinkParams) and
+[bundle format](https://js.wesl-lang.dev/interfaces/WeslBundle) describe source
+loading. [Bundler integration](https://wesl-lang.dev/docs/Getting-Started-JavaScript)
+can move linking into the build.
+
+Both optional WESL flags are disabled here. Enabling subgroups or pointer APIs
+also requires the compiler and device support described in
+[toolchain support](compatibility.md).
