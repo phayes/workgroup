@@ -32,6 +32,9 @@ edition = "2024"
 workgroup = { git = "https://github.com/phayes/workgroup", features = ["wgpu"] }
 wesl = "=0.6.0"
 pollster = "1.0"
+
+# gihub rev needed for `unrestricted_pointer_parameters` support
+# TODO: Point to normal wgpu when `unrestricted_pointer_parameters` support lands
 wgpu = { git = "https://github.com/phayes/wgpu", rev = "2227b0f3898bc606d07ef5c5614961d49741beba" }
 ```
 
