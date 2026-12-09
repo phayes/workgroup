@@ -1302,6 +1302,8 @@ dependencies = [
  "half",
  "itertools",
  "num-traits",
+ "proc-macro2",
+ "quote",
  "serde",
  "thiserror",
  "toml",
@@ -1698,6 +1700,7 @@ dependencies = [
  "naga",
  "pollster",
  "wesl",
+ "wesl-core",
  "wgpu",
 ]
 
