@@ -13,18 +13,16 @@ The API is experimental and the package is not published yet.
 
 Read the [workgroup book](https://phayes.github.io/workgroup/) online.
 
-- [Host Example: Rust](docs/src/rust-applications.md): a complete application that
-  links a shader, writes 1,000 values, and reads them back.
-- [Host Example: JavaScript](docs/src/js-ts-applications.md): the browser equivalent,
-  including the recorded JS linker compatibility blocker.
 - [Workgroup size and context](docs/src/integration.md): pipeline constants,
   dimensions, and builtin inputs in library functions.
 - [Shared scratch memory](docs/src/scratch-memory.md): a complete exchange example
   and the rules for capacity, lifetime, and synchronization.
-- [Allocation failures and retries](docs/src/exhaustion.md): result checks,
-  reporting, and retrying with more memory.
 - [Writing library functions](docs/src/scratch-memory.md#writing-library-functions):
   what to document and test when sharing scratch memory with callers.
+- [Host Example: Rust](docs/src/rust-applications.md): a complete application that
+  links a shader, writes 1,000 values, and reads them back.
+- [Host Example: JavaScript](docs/src/js-ts-applications.md): the browser equivalent,
+  including the recorded JS linker compatibility blocker.
 
 ## Shader package
 
