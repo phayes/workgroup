@@ -7,7 +7,9 @@ failure before using the results.
 
 ## A function that exchanges neighboring values
 
-Save this as `exchange.wesl` in a shader package named `example`:
+Save this as `exchange.wesl` in a shader package named `example`. Because it
+calls scratch functions, every shader that links it needs the
+[pointer-parameter feature](compatibility.md#pointer-parameters):
 
 ```wesl
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};

@@ -35,6 +35,9 @@
 //! for a zero-length request or a request that cannot fit. Failure leaves live
 //! claims unchanged. The result is uniform, including for WGSL's uniformity
 //! analysis, so it can guard a branch containing collective calls.
+//! `arena_try_acquire` and `arena_pool_try_acquire` do the same but leave the
+//! exhaustion record unchanged on failure, for callers that fall back to a
+//! smaller request.
 //!
 //! ### Allocation lifetime
 //!
@@ -300,17 +303,80 @@ public fn arena_init(
 /// - Uses two workgroup barriers.
 @if(unrestricted_pointer_parameters)
 public fn arena_acquire(arena: ptr<workgroup, Arena>, length: u32, ctx: WorkgroupContext) -> u32 {
+    return arena_stack_claim(arena, (*arena).capacity, (*arena).block_words, length, true, ctx);
+}
+
+/// Reserves `length` contiguous stack elements when they are free and returns
+/// their first index, as `arena_acquire` does, but leaves the exhaustion record
+/// unchanged when they are not. Returns `ARENA_EXHAUSTED` for zero length or
+/// insufficient space between the stack and pool. Use it to take a larger
+/// region when there is room and fall back to a smaller one otherwise.
+///
+/// Workgroup collective; compute stage only. Every invocation passes the same
+/// initialized arena and length in uniform control flow, with the entry point's
+/// `ctx` unchanged.
+///
+/// - The result is workgroup-uniform and may guard collective calls.
+/// - The region is uninitialized and does not overlap live claims. Release it
+///   with `arena_release` in reverse stack acquisition order.
+/// - Failure leaves existing claims and the cursor unchanged.
+/// - Uses two workgroup barriers.
+@if(unrestricted_pointer_parameters)
+public fn arena_try_acquire(
+    arena: ptr<workgroup, Arena>,
+    length: u32,
+    ctx: WorkgroupContext,
+) -> u32 {
+    return arena_stack_claim(arena, (*arena).capacity, (*arena).block_words, length, false, ctx);
+}
+
+/// Reserves `length` contiguous stack elements in an arena whose capacity and
+/// pool block size you pass on every call, and returns their first index.
+/// Use it, with `arena_pool_claim` and `arena_pool_free`, for an arena whose
+/// size is a constant such as a pipeline override: a zero-initialized `Arena`
+/// then needs no `arena_init` call. `workgroup::scratch` manages its buffers
+/// this way. Otherwise prefer `arena_acquire` and `arena_try_acquire`.
+///
+/// Returns `ARENA_EXHAUSTED` for zero length or insufficient space between the
+/// stack and pool. Failure leaves existing claims and the cursor unchanged.
+/// With `record` true, a failed nonzero request updates the exhaustion record,
+/// as `arena_acquire` does; with `record` false it does not, as
+/// `arena_try_acquire`.
+///
+/// Workgroup collective; compute stage only. Every invocation passes the same
+/// arena and arguments in uniform control flow, with the entry point's `ctx`
+/// unchanged.
+///
+/// - Pass the same `capacity` and `block_words` to every call on this arena.
+///   The arena's own capacity and block size, as set by `arena_init`, are not
+///   read; do not mix these functions with the ones that read them.
+/// - The backing array must have at least `capacity` elements.
+/// - The result is workgroup-uniform and may guard collective calls.
+/// - The region is uninitialized and does not overlap live claims. Release it
+///   with `arena_release` in reverse stack acquisition order.
+/// - Uses two workgroup barriers.
+@if(unrestricted_pointer_parameters)
+public fn arena_stack_claim(
+    arena: ptr<workgroup, Arena>,
+    capacity: u32,
+    block_words: u32,
+    length: u32,
+    record: bool,
+    ctx: WorkgroupContext,
+) -> u32 {
     require_workgroup_config();
     // Finish earlier result reads before publishing another claim.
     workgroupBarrier();
     if ctx.index == 0u {
         (*arena).result = ARENA_EXHAUSTED;
         // The stack may grow up to the lowest word of the pool's highest block.
-        let limit = (*arena).capacity - (*arena).pool_blocks * (*arena).block_words;
+        let limit = capacity - (*arena).pool_blocks * block_words;
         // Subtract first so oversized requests cannot wrap into the arena.
         let remaining = limit - (*arena).top;
         if length > remaining {
-            (*arena).max_missing = max((*arena).max_missing, length - remaining);
+            if record {
+                (*arena).max_missing = max((*arena).max_missing, length - remaining);
+            }
         } else if length > 0u {
             (*arena).result = (*arena).top;
             (*arena).top += length;
@@ -366,19 +432,79 @@ public fn arena_pool_acquire(
     length: u32,
     ctx: WorkgroupContext,
 ) -> u32 {
+    return arena_pool_claim(arena, (*arena).capacity, (*arena).block_words, length, true, ctx);
+}
+
+/// Reserves enough whole pool blocks for `length` elements when a run of them
+/// is free and returns their first index, as `arena_pool_acquire` does, but
+/// leaves the exhaustion record unchanged when none is. Returns
+/// `ARENA_EXHAUSTED` for zero length, a disabled pool, or no contiguous free
+/// run that fits above the stack.
+///
+/// Workgroup collective; compute stage only. Every invocation passes the same
+/// initialized arena and length in uniform control flow, with the entry point's
+/// `ctx` unchanged.
+///
+/// - The result is workgroup-uniform and may guard collective calls.
+/// - The claim owns `length` rounded up to a multiple of the block size, starting
+///   at the returned index. It is uninitialized and does not overlap live claims.
+/// - Release with `arena_pool_release` in any order, using the original length.
+/// - Failure leaves all claims unchanged.
+/// - Uses two workgroup barriers.
+@if(unrestricted_pointer_parameters)
+public fn arena_pool_try_acquire(
+    arena: ptr<workgroup, Arena>,
+    length: u32,
+    ctx: WorkgroupContext,
+) -> u32 {
+    return arena_pool_claim(arena, (*arena).capacity, (*arena).block_words, length, false, ctx);
+}
+
+/// Reserves enough whole pool blocks for `length` elements in an arena whose
+/// capacity and pool block size you pass on every call, and returns their
+/// first index. See `arena_stack_claim` for when to use this form; otherwise
+/// prefer `arena_pool_acquire` and `arena_pool_try_acquire`.
+///
+/// Returns `ARENA_EXHAUSTED` for zero length, a `block_words` of zero, or no
+/// contiguous free run that fits above the stack. Failure leaves all claims
+/// unchanged. With `record` true, a failed nonzero request updates the
+/// exhaustion record, as `arena_pool_acquire` does; with `record` false it
+/// does not, as `arena_pool_try_acquire`.
+///
+/// Workgroup collective; compute stage only. Every invocation passes the same
+/// arena and arguments in uniform control flow, with the entry point's `ctx`
+/// unchanged.
+///
+/// - Pass the same `capacity` and `block_words` to every call on this arena.
+/// - The result is workgroup-uniform and may guard collective calls.
+/// - The claim owns `length` rounded up to a multiple of the block size, starting
+///   at the returned index. It is uninitialized and does not overlap live claims.
+/// - Release with `arena_pool_free` in any order, using the original length.
+/// - Uses two workgroup barriers.
+@if(unrestricted_pointer_parameters)
+public fn arena_pool_claim(
+    arena: ptr<workgroup, Arena>,
+    capacity: u32,
+    block_words: u32,
+    length: u32,
+    record: bool,
+    ctx: WorkgroupContext,
+) -> u32 {
     require_workgroup_config();
     // Finish earlier result reads before publishing another claim.
     workgroupBarrier();
     if ctx.index == 0u {
         (*arena).result = ARENA_EXHAUSTED;
-        let block = (*arena).block_words;
+        let block = block_words;
         if length > 0u && block == 0u {
             // A disabled pool can hold nothing.
-            (*arena).max_missing = max((*arena).max_missing, length);
+            if record {
+                (*arena).max_missing = max((*arena).max_missing, length);
+            }
         } else if length > 0u {
             let needed = arena_pool_blocks_for(length, block);
             // Blocks whose words lie wholly above the stack.
-            let reachable = min(ARENA_POOL_MAX_BLOCKS, ((*arena).capacity - (*arena).top) / block);
+            let reachable = min(ARENA_POOL_MAX_BLOCKS, (capacity - (*arena).top) / block);
             var used = vec2u((*arena).used_lo, (*arena).used_hi);
 
             // Find the lowest run of `needed` clear blocks, and the longest run.
@@ -398,14 +524,16 @@ public fn arena_pool_acquire(
             }
 
             if found == ARENA_EXHAUSTED {
-                // Words still missing from the longest run, saturating at u32.
-                let short_blocks = needed - longest;
-                let missing = select(
-                        short_blocks * block,
-                        0xffffffffu,
-                        short_blocks > 0xffffffffu / block,
-                    );
-                (*arena).max_missing = max((*arena).max_missing, missing);
+                if record {
+                    // Words still missing from the longest run, saturating at u32.
+                    let short_blocks = needed - longest;
+                    let missing = select(
+                            short_blocks * block,
+                            0xffffffffu,
+                            short_blocks > 0xffffffffu / block,
+                        );
+                    (*arena).max_missing = max((*arena).max_missing, missing);
+                }
             } else {
                 for(var b = found; b < found + needed; b++) {
                     used = arena_pool_mark(used, b, true);
@@ -413,7 +541,7 @@ public fn arena_pool_acquire(
                 (*arena).used_lo = used.x;
                 (*arena).used_hi = used.y;
                 (*arena).pool_blocks = max((*arena).pool_blocks, found + needed);
-                (*arena).result = (*arena).capacity - (found + needed) * block;
+                (*arena).result = capacity - (found + needed) * block;
             }
         }
     }
@@ -444,13 +572,44 @@ public fn arena_pool_release(
     length: u32,
     ctx: WorkgroupContext,
 ) {
+    arena_pool_free(arena, (*arena).capacity, (*arena).block_words, first, length, ctx);
+}
+
+/// Releases the pool claim at `first`, acquired with `length` elements by
+/// `arena_pool_claim`, in an arena whose capacity and pool block size you pass
+/// on every call. Other pool and stack claims may remain live. Free blocks at
+/// the pool's edge become available to the stack again.
+///
+/// Workgroup collective; compute stage only. Every invocation passes the same
+/// arena and arguments in uniform control flow, with the entry point's `ctx`
+/// unchanged.
+///
+/// Caller preconditions, not runtime checks:
+///
+/// - `capacity` and `block_words` are the values passed when the claim was made.
+/// - `first` is a successful, unreleased `arena_pool_claim` result from this
+///   arena. Never pass `ARENA_EXHAUSTED`.
+/// - `length` is the original requested length, before rounding to whole blocks.
+/// - Every invocation has finished accessing the region.
+///
+/// Uses two workgroup barriers. Does not clear the array or synchronize
+/// storage-buffer accesses.
+@if(unrestricted_pointer_parameters)
+public fn arena_pool_free(
+    arena: ptr<workgroup, Arena>,
+    capacity: u32,
+    block_words: u32,
+    first: u32,
+    length: u32,
+    ctx: WorkgroupContext,
+) {
     require_workgroup_config();
     workgroupBarrier();
     if ctx.index == 0u {
-        let block = (*arena).block_words;
+        let block = block_words;
         let count = arena_pool_blocks_for(length, block);
         // The returned word is the low end of the run's highest block.
-        let low = ((*arena).capacity - first) / block - count;
+        let low = (capacity - first) / block - count;
         var used = vec2u((*arena).used_lo, (*arena).used_hi);
         for(var b = low; b < low + count; b++) {
             used = arena_pool_mark(used, b, false);

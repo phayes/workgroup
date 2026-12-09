@@ -8,6 +8,11 @@ purpose. Releasing a region lets the next operation reuse the same space.
 Each workgroup gets its own buffers. They are declared in the shader and need
 no host buffer or bind-group entry.
 
+The scratch functions need the WESL `unrestricted_pointer_parameters` flag and
+a compiler that supports that WGSL language feature. Link every shader in this
+chapter with the flag on; see
+[pointer parameters](compatibility.md#pointer-parameters).
+
 ## Exchanging values between invocations
 
 This complete shader gives each invocation the next invocation's index,

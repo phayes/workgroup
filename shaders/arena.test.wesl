@@ -1,7 +1,7 @@
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::arena::{
     Arena, BufferSlice, ARENA_EXHAUSTED, arena_init, arena_acquire, arena_release, arena_max_missing,
-    arena_pool_acquire, arena_pool_release,
+    arena_pool_acquire, arena_pool_release, arena_try_acquire, arena_pool_try_acquire,
 };
 
 var<workgroup> arena: Arena;
@@ -247,6 +247,40 @@ fn test_arena_pool_shortfall_counts_the_longest_free_run(ctx: WorkgroupContext) 
     arena_pool_release(&arena, c, 4u, ctx);
     let split = arena_pool_acquire(&arena, 8u, ctx);
     return array<u32, 6>(a, b, c, stack, split, arena_max_missing(&arena, ctx));
+}
+
+// Tries at either end that do not fit fail without recording a shortfall; tries
+// that fit claim the same elements as the acquires would. Acquires that fail
+// afterwards still record their own shortfall.
+@expects(array<u32, 8>(4294967295u, 0u, 0u, 4u, 8u, 0u, 2u, 4u))
+fn test_arena_tries_claim_like_acquires_and_record_no_shortfall(ctx: WorkgroupContext) -> array<u32, 8> {
+    arena_init(&arena, 16u, 4u, ctx);
+    let held = arena_acquire(&arena, 4u, ctx);
+    // 12 elements are free: three pool blocks, or a 12-element stack region.
+    let stack_too_big = arena_try_acquire(&arena, 13u, ctx);
+    let pool_too_big = arena_pool_try_acquire(&arena, 13u, ctx);
+    let zero = arena_try_acquire(&arena, 0u, ctx) & arena_pool_try_acquire(&arena, 0u, ctx);
+    let quiet = arena_max_missing(&arena, ctx);
+    let stack = arena_try_acquire(&arena, 4u, ctx);
+    let pool = arena_pool_try_acquire(&arena, 8u, ctx);
+    let full = arena_try_acquire(&arena, 1u, ctx) & arena_pool_try_acquire(&arena, 1u, ctx);
+    let still_quiet = arena_max_missing(&arena, ctx);
+    // With nothing free, a 2-element stack acquire is 2 short, and a pool
+    // acquire of one block is 4 short.
+    let stack_failed = arena_acquire(&arena, 2u, ctx);
+    let stack_recorded = arena_max_missing(&arena, ctx);
+    let pool_failed = arena_pool_acquire(&arena, 1u, ctx);
+    let pool_recorded = arena_max_missing(&arena, ctx);
+    return array<u32, 8>(
+        stack_too_big & pool_too_big & zero & full & stack_failed & pool_failed,
+        quiet,
+        still_quiet,
+        stack,
+        pool,
+        held,
+        stack_recorded,
+        pool_recorded,
+    );
 }
 
 @expects(array<u32, 6>(4294967295u, 4294967295u, 4294967295u, 3u, 4294967295u, 0u))

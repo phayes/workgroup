@@ -55,10 +55,9 @@ Give each buffer a separate storage atomic, initialized to zero before the
 dispatch. Read the shortfall collectively, then have invocation zero merge it
 into the report with `atomicMax`. The
 [exchange example](scratch-memory.md#exchanging-values-between-invocations)
-shows a complete shader using this pattern without optional language features.
+shows a complete shader using this pattern.
 
-With `unrestricted_pointer_parameters` enabled, the package can perform that
-merge for you. Add this binding to your shader:
+The package can perform that merge for you. Add this binding to your shader:
 
 ```wesl
 import workgroup::scratch::{
@@ -76,8 +75,9 @@ scratch_report_exhaustion(&reports[0], ctx);
 atomic_scratch_report_exhaustion(&reports[1], ctx);
 ```
 
-Use one call and one slot if only one buffer is used. These helpers need a
-compiler with [pointer-parameter support](compatibility.md#pointer-parameters).
+Use one call and one slot if only one buffer is used. Like every scratch
+function, these helpers need a compiler with
+[pointer-parameter support](compatibility.md#pointer-parameters).
 Each call uses one workgroup barrier and at most one storage atomic operation.
 
 Several workgroups may share a report slot if they use the same buffer capacity.

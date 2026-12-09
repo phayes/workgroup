@@ -51,9 +51,10 @@ configuration with Y and Z set to one.
 
 ## Pointer parameters
 
-The caller-owned arena functions and `*_report_exhaustion` helpers take
-pointers that need WGSL's `unrestricted_pointer_parameters` language feature.
-Enable the matching WESL flag when using those APIs:
+Every function in `workgroup::arena` and `workgroup::scratch` takes or passes
+a pointer that needs WGSL's `unrestricted_pointer_parameters` language
+feature. The scratch functions hand their allocation state to the arena
+functions by pointer. Enable the matching WESL flag when using those modules:
 
 ```rust
 options.features.set(workgroup::POINTERS_FEATURE, true);
@@ -63,10 +64,9 @@ Use a compiler that supports the language feature. The repository's pinned
 wgpu/Naga fork provides that support. A WESL flag selects declarations; it
 cannot add a missing compiler feature.
 
-The scratch-buffer acquire, release, and shortfall-getter functions, at both
-the stack and pool ends, work with the flag off. To publish a report without pointer parameters, read the shortfall
-collectively and have invocation zero call `atomicMax` on your storage atomic,
-as in the [scratch example](scratch-memory.md).
+With the flag off, `workgroup::context` is unchanged, and `workgroup::scratch`
+provides only its two buffers and their capacity overrides: none of its
+functions exist, so a shader that calls them does not link.
 
 ## Compiler problems
 

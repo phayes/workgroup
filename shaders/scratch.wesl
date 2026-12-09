@@ -6,6 +6,10 @@
 //! Use of shared scratch buffers is *optional*. They will be compiled out by an
 //! optimizing compiler if unused.
 //!
+//! Every function here requires the WESL `unrestricted_pointer_parameters`
+//! flag and a compiler supporting that WGSL language feature. Without the
+//! flag, the module provides only the buffers and their capacity overrides.
+//!
 //! ## Example: Exchanging neighboring values
 //!
 //! Each invocation calls this helper with its own value and entry-point context.
@@ -109,20 +113,28 @@
 //! the largest shortfall from either end during this workgroup's lifetime, or
 //! zero if no nonzero request failed. Releases and reports do not clear it.
 //!
+//! The `*_try_acquire` functions reserve a region the same way but record no
+//! shortfall when it does not fit. Use them to take a larger region when there
+//! is room and fall back to a smaller one otherwise, so that only a request
+//! you cannot do without is recorded.
+//!
 //! Use `*_report_exhaustion` to merge shortfalls into host-readable storage.
-//! These helpers require `unrestricted_pointer_parameters`. Without that
-//! feature, read the shortfall collectively, then have invocation zero merge it
-//! into a storage atomic with `atomicMax`. Give each buffer a separate slot,
-//! zero it before dispatch, and ensure all invocations reach reporting even on
-//! failure paths. See [allocation failures and retries](../exhaustion.md).
+//! Give each buffer a separate slot, zero it before dispatch, and ensure all
+//! invocations reach reporting even on failure paths. See
+//! [allocation failures and retries](../exhaustion.md).
 //!
 //! A shortfall guides the next capacity choice but does not guarantee that the
 //! retry will succeed: later requests may have been skipped, free blocks may be
 //! fragmented, or the pool end may need a larger block size to fit within 64 blocks.
 
 
-import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext, require_workgroup_config};
-import workgroup::arena::{ARENA_EXHAUSTED, ARENA_POOL_MAX_BLOCKS, Arena};
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
+import workgroup::arena::Arena;
+@if(unrestricted_pointer_parameters)
+import workgroup::arena::{
+    arena_stack_claim, arena_release, arena_pool_claim, arena_pool_free, arena_max_missing,
+    arena_report_exhaustion,
+};
 
 /// Ordinary capacity in four-byte words. Defaults to four words per invocation.
 public override SCRATCH_SIZE: u32 = 4u * WORKGROUP_SIZE;
@@ -153,43 +165,10 @@ public var<workgroup> scratch: array<u32, SCRATCH_SIZE>;
 /// Initialize with `atomicStore` and use atomic operations for every access.
 public var<workgroup> atomic_scratch: array<atomic<u32>, ATOMIC_SCRATCH_SIZE>;
 
+// Allocation state of the two buffers. Their capacities and block sizes come
+// from the overrides above, so the arenas need no `arena_init` call.
 var<workgroup> scratch_arena: Arena;
 var<workgroup> atomic_scratch_arena: Arena;
-
-// Tests whether block `b` is occupied. `used` stores one bit per block; `b` must be below 64.
-fn arena_pool_block_used(used: vec2u, b: u32) -> bool {
-    let word = select(used.x, used.y, b >= 32u);
-    return (word & (1u << (b & 31u))) != 0u;
-}
-
-// Marks block `b` occupied when `value` is true, or free otherwise. `b` must be below 64.
-fn arena_pool_mark(used: vec2u, b: u32, value: bool) -> vec2u {
-    let bit = 1u << (b & 31u);
-    var result = used;
-    if b < 32u {
-        result.x = select(used.x & ~bit, used.x | bit, value);
-    } else {
-        result.y = select(used.y & ~bit, used.y | bit, value);
-    }
-    return result;
-}
-
-// Returns the extent through the highest-numbered occupied block, including gaps, or zero if empty.
-fn arena_pool_extent(used: vec2u) -> u32 {
-    if used.y != 0u {
-        return 33u + firstLeadingBit(used.y);
-    }
-    if used.x != 0u {
-        return 1u + firstLeadingBit(used.x);
-    }
-    return 0u;
-}
-
-// Rounds `length` up to a count of blocks, each holding `block` words.
-// Requires a nonzero block size. Division before rounding avoids overflow.
-fn arena_pool_blocks_for(length: u32, block: u32) -> u32 {
-    return length / block + select(0u, 1u, length % block != 0u);
-}
 
 /// Reserves `length` contiguous words at the stack end of `scratch` and
 /// returns the first word's offset. Initialize the words before reading them.
@@ -204,24 +183,44 @@ fn arena_pool_blocks_for(length: u32, block: u32) -> u32 {
 /// for each invocation's unchanged entry-point `ctx`.
 /// Uses two workgroup barriers. Release successful regions with
 /// [`scratch_release`](#scratch_release) in reverse acquisition order.
+@if(unrestricted_pointer_parameters)
 public fn scratch_acquire(length: u32, ctx: WorkgroupContext) -> u32 {
-    require_workgroup_config();
-    // Wait until every invocation has read the previous allocation result before replacing it.
-    workgroupBarrier();
-    if ctx.index == 0u {
-        scratch_arena.result = ARENA_EXHAUSTED;
-        // Stop the stack at the nearest live pool block; gaps beyond it are not stack space.
-        let limit = SCRATCH_SIZE - scratch_arena.pool_blocks * SCRATCH_POOL_BLOCK_WORDS;
-        // Compare against free space without adding a potentially overflowing length.
-        let remaining = limit - scratch_arena.top;
-        if length > remaining {
-            scratch_arena.max_missing = max(scratch_arena.max_missing, length - remaining);
-        } else if length > 0u {
-            scratch_arena.result = scratch_arena.top;
-            scratch_arena.top += length;
-        }
-    }
-    return workgroupUniformLoad(&scratch_arena.result);
+    return arena_stack_claim(
+        &scratch_arena,
+        SCRATCH_SIZE,
+        SCRATCH_POOL_BLOCK_WORDS,
+        length,
+        true,
+        ctx,
+    );
+}
+
+/// Reserves `length` contiguous words at the stack end of `scratch` when they
+/// are free and returns the first word's offset, as
+/// [`scratch_acquire`](#scratch_acquire) does, but records no shortfall when
+/// they are not. Use it to take a larger region when there is room and fall
+/// back to a smaller one otherwise.
+///
+/// Returns `ARENA_EXHAUSTED` for zero length or insufficient space between the
+/// two ends. Failure leaves live regions and `scratch_max_missing` unchanged.
+/// The result is workgroup-uniform, so it can guard a branch containing
+/// collective calls.
+///
+/// Follow the [participation rules](#participation-and-memory-lifetime): all
+/// invocations call in uniform control flow with identical arguments, except
+/// for each invocation's unchanged entry-point `ctx`.
+/// Uses two workgroup barriers. Release successful regions with
+/// [`scratch_release`](#scratch_release) in reverse acquisition order.
+@if(unrestricted_pointer_parameters)
+public fn scratch_try_acquire(length: u32, ctx: WorkgroupContext) -> u32 {
+    return arena_stack_claim(
+        &scratch_arena,
+        SCRATCH_SIZE,
+        SCRATCH_POOL_BLOCK_WORDS,
+        length,
+        false,
+        ctx,
+    );
 }
 
 /// Releases the most recent live stack region in `scratch`.
@@ -235,13 +234,9 @@ public fn scratch_acquire(length: u32, ctx: WorkgroupContext) -> u32 {
 /// Uses two workgroup barriers so the region can be reused safely. Does not
 /// clear words, check ownership or release order, or synchronize storage-buffer
 /// accesses.
+@if(unrestricted_pointer_parameters)
 public fn scratch_release(first: u32, ctx: WorkgroupContext) {
-    require_workgroup_config();
-    workgroupBarrier();
-    if ctx.index == 0u {
-        scratch_arena.top = first;
-    }
-    workgroupBarrier();
+    arena_release(&scratch_arena, first, ctx);
 }
 
 /// Reserves at least `length` contiguous words at the pool end of `scratch`
@@ -258,60 +253,43 @@ public fn scratch_release(first: u32, ctx: WorkgroupContext) {
 /// for each invocation's unchanged entry-point `ctx`.
 /// Uses two workgroup barriers. Release successful regions in any order with
 /// [`scratch_pool_release`](#scratch_pool_release), keeping the original requested length.
+@if(unrestricted_pointer_parameters)
 public fn scratch_pool_acquire(length: u32, ctx: WorkgroupContext) -> u32 {
-    require_workgroup_config();
-    // Wait until every invocation has read the previous allocation result before replacing it.
-    workgroupBarrier();
-    if ctx.index == 0u {
-        scratch_arena.result = ARENA_EXHAUSTED;
-        let block = SCRATCH_POOL_BLOCK_WORDS;
-        if length > 0u && block == 0u {
-            // Record the full request as missing when the pool end is disabled.
-            scratch_arena.max_missing = max(scratch_arena.max_missing, length);
-        } else if length > 0u {
-            let needed = arena_pool_blocks_for(length, block);
-            // Count whole blocks that fit without overlapping the stack, up to the 64-block limit.
-            let reachable = min(ARENA_POOL_MAX_BLOCKS, (SCRATCH_SIZE - scratch_arena.top) / block);
-            var used = vec2u(scratch_arena.used_lo, scratch_arena.used_hi);
+    return arena_pool_claim(
+        &scratch_arena,
+        SCRATCH_SIZE,
+        SCRATCH_POOL_BLOCK_WORDS,
+        length,
+        true,
+        ctx,
+    );
+}
 
-            // Search from the buffer's last word for the first free run that fits.
-            // If none fits, keep the longest run for the shortfall report.
-            var run = 0u;
-            var longest = 0u;
-            var found = ARENA_EXHAUSTED;
-            for(var b = 0u; b < reachable && found == ARENA_EXHAUSTED; b++) {
-                if arena_pool_block_used(used, b) {
-                    run = 0u;
-                } else {
-                    run += 1u;
-                    longest = max(longest, run);
-                    if run == needed {
-                        found = b + 1u - needed;
-                    }
-                }
-            }
-
-            if found == ARENA_EXHAUSTED {
-                // Convert the missing whole blocks to words, capped at the largest u32 value.
-                let short_blocks = needed - longest;
-                let missing = select(
-                        short_blocks * block,
-                        0xffffffffu,
-                        short_blocks > 0xffffffffu / block,
-                    );
-                scratch_arena.max_missing = max(scratch_arena.max_missing, missing);
-            } else {
-                for(var b = found; b < found + needed; b++) {
-                    used = arena_pool_mark(used, b, true);
-                }
-                scratch_arena.used_lo = used.x;
-                scratch_arena.used_hi = used.y;
-                scratch_arena.pool_blocks = max(scratch_arena.pool_blocks, found + needed);
-                scratch_arena.result = SCRATCH_SIZE - (found + needed) * block;
-            }
-        }
-    }
-    return workgroupUniformLoad(&scratch_arena.result);
+/// Reserves at least `length` contiguous words at the pool end of `scratch`
+/// when a run of blocks is free and returns the first word's offset, as
+/// [`scratch_pool_acquire`](#scratch_pool_acquire) does, but records no
+/// shortfall when none is. The region is rounded up to whole blocks.
+///
+/// Returns `ARENA_EXHAUSTED` for zero length, a disabled pool end, or no free
+/// run of blocks that fits above the stack end. Failure leaves live regions
+/// and `scratch_max_missing` unchanged. The result is workgroup-uniform and
+/// can guard a branch containing collective calls.
+///
+/// Follow the [participation rules](#participation-and-memory-lifetime): all
+/// invocations call in uniform control flow with identical arguments, except
+/// for each invocation's unchanged entry-point `ctx`.
+/// Uses two workgroup barriers. Release successful regions in any order with
+/// [`scratch_pool_release`](#scratch_pool_release), keeping the original requested length.
+@if(unrestricted_pointer_parameters)
+public fn scratch_pool_try_acquire(length: u32, ctx: WorkgroupContext) -> u32 {
+    return arena_pool_claim(
+        &scratch_arena,
+        SCRATCH_SIZE,
+        SCRATCH_POOL_BLOCK_WORDS,
+        length,
+        false,
+        ctx,
+    );
 }
 
 /// Releases a live pool region in `scratch`, in any order.
@@ -326,24 +304,9 @@ public fn scratch_pool_acquire(length: u32, ctx: WorkgroupContext) -> u32 {
 /// for each invocation's unchanged entry-point `ctx`.
 /// Uses two workgroup barriers. Does not clear words, check ownership, or
 /// synchronize storage-buffer accesses.
+@if(unrestricted_pointer_parameters)
 public fn scratch_pool_release(first: u32, length: u32, ctx: WorkgroupContext) {
-    require_workgroup_config();
-    workgroupBarrier();
-    if ctx.index == 0u {
-        let block = SCRATCH_POOL_BLOCK_WORDS;
-        let count = arena_pool_blocks_for(length, block);
-        // Convert the starting word offset back to the lowest block number in the region.
-        let low = (SCRATCH_SIZE - first) / block - count;
-        var used = vec2u(scratch_arena.used_lo, scratch_arena.used_hi);
-        for(var b = low; b < low + count; b++) {
-            used = arena_pool_mark(used, b, false);
-        }
-        scratch_arena.used_lo = used.x;
-        scratch_arena.used_hi = used.y;
-        // Shrink the pool extent so the stack can reuse space up to the nearest live block.
-        scratch_arena.pool_blocks = arena_pool_extent(used);
-    }
-    workgroupBarrier();
+    arena_pool_free(&scratch_arena, SCRATCH_SIZE, SCRATCH_POOL_BLOCK_WORDS, first, length, ctx);
 }
 
 /// Returns the largest allocation shortfall for `scratch`, in four-byte
@@ -355,13 +318,12 @@ public fn scratch_pool_release(first: u32, length: u32, ctx: WorkgroupContext) {
 /// for each invocation's unchanged entry-point `ctx`.
 /// Uses one workgroup barrier. The result is workgroup-uniform, so it can
 /// guard a branch containing collective calls.
+@if(unrestricted_pointer_parameters)
 public fn scratch_max_missing(ctx: WorkgroupContext) -> u32 {
-    require_workgroup_config();
-    return workgroupUniformLoad(&scratch_arena.max_missing);
+    return arena_max_missing(&scratch_arena, ctx);
 }
 
 /// Merges `scratch`'s largest shortfall into `destination` with `atomicMax`.
-/// Requires the `unrestricted_pointer_parameters` WESL feature.
 ///
 /// Use a separate storage atomic for each buffer, initialized to zero before
 /// dispatch. Workgroups sharing a slot must use the same buffer capacity.
@@ -380,10 +342,7 @@ public fn scratch_report_exhaustion(
     destination: ptr<storage, atomic<u32>, read_write>,
     ctx: WorkgroupContext,
 ) {
-    let missing = scratch_max_missing(ctx);
-    if ctx.index == 0u && missing != 0u {
-        atomicMax(destination, missing);
-    }
+    arena_report_exhaustion(&scratch_arena, destination, ctx);
 }
 
 /// Reserves `length` contiguous words at the stack end of `atomic_scratch` and
@@ -399,28 +358,44 @@ public fn scratch_report_exhaustion(
 /// for each invocation's unchanged entry-point `ctx`.
 /// Uses two workgroup barriers. Release successful regions with
 /// [`atomic_scratch_release`](#atomic_scratch_release) in reverse acquisition order.
+@if(unrestricted_pointer_parameters)
 public fn atomic_scratch_acquire(length: u32, ctx: WorkgroupContext) -> u32 {
-    require_workgroup_config();
-    // Wait until every invocation has read the previous allocation result before replacing it.
-    workgroupBarrier();
-    if ctx.index == 0u {
-        atomic_scratch_arena.result = ARENA_EXHAUSTED;
-        // Stop the stack at the nearest live pool block; gaps beyond it are not stack space.
-        let limit = ATOMIC_SCRATCH_SIZE
-            - atomic_scratch_arena.pool_blocks * ATOMIC_SCRATCH_POOL_BLOCK_WORDS;
-        // Compare against free space without adding a potentially overflowing length.
-        let remaining = limit - atomic_scratch_arena.top;
-        if length > remaining {
-            atomic_scratch_arena.max_missing = max(
-                    atomic_scratch_arena.max_missing,
-                    length - remaining,
-                );
-        } else if length > 0u {
-            atomic_scratch_arena.result = atomic_scratch_arena.top;
-            atomic_scratch_arena.top += length;
-        }
-    }
-    return workgroupUniformLoad(&atomic_scratch_arena.result);
+    return arena_stack_claim(
+        &atomic_scratch_arena,
+        ATOMIC_SCRATCH_SIZE,
+        ATOMIC_SCRATCH_POOL_BLOCK_WORDS,
+        length,
+        true,
+        ctx,
+    );
+}
+
+/// Reserves `length` contiguous words at the stack end of `atomic_scratch`
+/// when they are free and returns the first word's offset, as
+/// [`atomic_scratch_acquire`](#atomic_scratch_acquire) does, but records no
+/// shortfall when they are not. Use it to take a larger region when there is
+/// room and fall back to a smaller one otherwise.
+///
+/// Returns `ARENA_EXHAUSTED` for zero length or insufficient space between the
+/// two ends. Failure leaves live regions and `atomic_scratch_max_missing`
+/// unchanged. The result is workgroup-uniform, so it can guard a branch
+/// containing collective calls.
+///
+/// Follow the [participation rules](#participation-and-memory-lifetime): all
+/// invocations call in uniform control flow with identical arguments, except
+/// for each invocation's unchanged entry-point `ctx`.
+/// Uses two workgroup barriers. Release successful regions with
+/// [`atomic_scratch_release`](#atomic_scratch_release) in reverse acquisition order.
+@if(unrestricted_pointer_parameters)
+public fn atomic_scratch_try_acquire(length: u32, ctx: WorkgroupContext) -> u32 {
+    return arena_stack_claim(
+        &atomic_scratch_arena,
+        ATOMIC_SCRATCH_SIZE,
+        ATOMIC_SCRATCH_POOL_BLOCK_WORDS,
+        length,
+        false,
+        ctx,
+    );
 }
 
 /// Releases the most recent live stack region in `atomic_scratch`.
@@ -434,13 +409,9 @@ public fn atomic_scratch_acquire(length: u32, ctx: WorkgroupContext) -> u32 {
 /// Uses two workgroup barriers so the region can be reused safely. Does not
 /// clear words, check ownership or release order, or synchronize storage-buffer
 /// accesses.
+@if(unrestricted_pointer_parameters)
 public fn atomic_scratch_release(first: u32, ctx: WorkgroupContext) {
-    require_workgroup_config();
-    workgroupBarrier();
-    if ctx.index == 0u {
-        atomic_scratch_arena.top = first;
-    }
-    workgroupBarrier();
+    arena_release(&atomic_scratch_arena, first, ctx);
 }
 
 /// Reserves at least `length` contiguous words at the pool end of `atomic_scratch`
@@ -457,66 +428,44 @@ public fn atomic_scratch_release(first: u32, ctx: WorkgroupContext) {
 /// for each invocation's unchanged entry-point `ctx`.
 /// Uses two workgroup barriers. Release successful regions in any order with
 /// [`atomic_scratch_pool_release`](#atomic_scratch_pool_release), keeping the original requested length.
+@if(unrestricted_pointer_parameters)
 public fn atomic_scratch_pool_acquire(length: u32, ctx: WorkgroupContext) -> u32 {
-    require_workgroup_config();
-    // Wait until every invocation has read the previous allocation result before replacing it.
-    workgroupBarrier();
-    if ctx.index == 0u {
-        atomic_scratch_arena.result = ARENA_EXHAUSTED;
-        let block = ATOMIC_SCRATCH_POOL_BLOCK_WORDS;
-        if length > 0u && block == 0u {
-            // Record the full request as missing when the pool end is disabled.
-            atomic_scratch_arena.max_missing = max(atomic_scratch_arena.max_missing, length);
-        } else if length > 0u {
-            let needed = arena_pool_blocks_for(length, block);
-            // Count whole blocks that fit without overlapping the stack, up to the 64-block limit.
-            let reachable = min(
-                    ARENA_POOL_MAX_BLOCKS,
-                    (ATOMIC_SCRATCH_SIZE - atomic_scratch_arena.top) / block,
-                );
-            var used = vec2u(atomic_scratch_arena.used_lo, atomic_scratch_arena.used_hi);
+    return arena_pool_claim(
+        &atomic_scratch_arena,
+        ATOMIC_SCRATCH_SIZE,
+        ATOMIC_SCRATCH_POOL_BLOCK_WORDS,
+        length,
+        true,
+        ctx,
+    );
+}
 
-            // Search from the buffer's last word for the first free run that fits.
-            // If none fits, keep the longest run for the shortfall report.
-            var run = 0u;
-            var longest = 0u;
-            var found = ARENA_EXHAUSTED;
-            for(var b = 0u; b < reachable && found == ARENA_EXHAUSTED; b++) {
-                if arena_pool_block_used(used, b) {
-                    run = 0u;
-                } else {
-                    run += 1u;
-                    longest = max(longest, run);
-                    if run == needed {
-                        found = b + 1u - needed;
-                    }
-                }
-            }
-
-            if found == ARENA_EXHAUSTED {
-                // Convert the missing whole blocks to words, capped at the largest u32 value.
-                let short_blocks = needed - longest;
-                let missing = select(
-                        short_blocks * block,
-                        0xffffffffu,
-                        short_blocks > 0xffffffffu / block,
-                    );
-                atomic_scratch_arena.max_missing = max(atomic_scratch_arena.max_missing, missing);
-            } else {
-                for(var b = found; b < found + needed; b++) {
-                    used = arena_pool_mark(used, b, true);
-                }
-                atomic_scratch_arena.used_lo = used.x;
-                atomic_scratch_arena.used_hi = used.y;
-                atomic_scratch_arena.pool_blocks = max(
-                        atomic_scratch_arena.pool_blocks,
-                        found + needed,
-                    );
-                atomic_scratch_arena.result = ATOMIC_SCRATCH_SIZE - (found + needed) * block;
-            }
-        }
-    }
-    return workgroupUniformLoad(&atomic_scratch_arena.result);
+/// Reserves at least `length` contiguous words at the pool end of
+/// `atomic_scratch` when a run of blocks is free and returns the first word's
+/// offset, as [`atomic_scratch_pool_acquire`](#atomic_scratch_pool_acquire)
+/// does, but records no shortfall when none is. The region is rounded up to
+/// whole blocks.
+///
+/// Returns `ARENA_EXHAUSTED` for zero length, a disabled pool end, or no free
+/// run of blocks that fits above the stack end. Failure leaves live regions
+/// and `atomic_scratch_max_missing` unchanged. The result is workgroup-uniform
+/// and can guard a branch containing collective calls.
+///
+/// Follow the [participation rules](#participation-and-memory-lifetime): all
+/// invocations call in uniform control flow with identical arguments, except
+/// for each invocation's unchanged entry-point `ctx`.
+/// Uses two workgroup barriers. Release successful regions in any order with
+/// [`atomic_scratch_pool_release`](#atomic_scratch_pool_release), keeping the original requested length.
+@if(unrestricted_pointer_parameters)
+public fn atomic_scratch_pool_try_acquire(length: u32, ctx: WorkgroupContext) -> u32 {
+    return arena_pool_claim(
+        &atomic_scratch_arena,
+        ATOMIC_SCRATCH_SIZE,
+        ATOMIC_SCRATCH_POOL_BLOCK_WORDS,
+        length,
+        false,
+        ctx,
+    );
 }
 
 /// Releases a live pool region in `atomic_scratch`, in any order.
@@ -531,24 +480,16 @@ public fn atomic_scratch_pool_acquire(length: u32, ctx: WorkgroupContext) -> u32
 /// for each invocation's unchanged entry-point `ctx`.
 /// Uses two workgroup barriers. Does not clear words, check ownership, or
 /// synchronize storage-buffer accesses.
+@if(unrestricted_pointer_parameters)
 public fn atomic_scratch_pool_release(first: u32, length: u32, ctx: WorkgroupContext) {
-    require_workgroup_config();
-    workgroupBarrier();
-    if ctx.index == 0u {
-        let block = ATOMIC_SCRATCH_POOL_BLOCK_WORDS;
-        let count = arena_pool_blocks_for(length, block);
-        // Convert the starting word offset back to the lowest block number in the region.
-        let low = (ATOMIC_SCRATCH_SIZE - first) / block - count;
-        var used = vec2u(atomic_scratch_arena.used_lo, atomic_scratch_arena.used_hi);
-        for(var b = low; b < low + count; b++) {
-            used = arena_pool_mark(used, b, false);
-        }
-        atomic_scratch_arena.used_lo = used.x;
-        atomic_scratch_arena.used_hi = used.y;
-        // Shrink the pool extent so the stack can reuse space up to the nearest live block.
-        atomic_scratch_arena.pool_blocks = arena_pool_extent(used);
-    }
-    workgroupBarrier();
+    arena_pool_free(
+        &atomic_scratch_arena,
+        ATOMIC_SCRATCH_SIZE,
+        ATOMIC_SCRATCH_POOL_BLOCK_WORDS,
+        first,
+        length,
+        ctx,
+    );
 }
 
 /// Returns the largest allocation shortfall for `atomic_scratch`, in four-byte
@@ -560,13 +501,12 @@ public fn atomic_scratch_pool_release(first: u32, length: u32, ctx: WorkgroupCon
 /// for each invocation's unchanged entry-point `ctx`.
 /// Uses one workgroup barrier. The result is workgroup-uniform, so it can
 /// guard a branch containing collective calls.
+@if(unrestricted_pointer_parameters)
 public fn atomic_scratch_max_missing(ctx: WorkgroupContext) -> u32 {
-    require_workgroup_config();
-    return workgroupUniformLoad(&atomic_scratch_arena.max_missing);
+    return arena_max_missing(&atomic_scratch_arena, ctx);
 }
 
 /// Merges `atomic_scratch`'s largest shortfall into `destination` with `atomicMax`.
-/// Requires the `unrestricted_pointer_parameters` WESL feature.
 ///
 /// Use a separate storage atomic for each buffer, initialized to zero before
 /// dispatch. Workgroups sharing a slot must use the same buffer capacity.
@@ -585,8 +525,5 @@ public fn atomic_scratch_report_exhaustion(
     destination: ptr<storage, atomic<u32>, read_write>,
     ctx: WorkgroupContext,
 ) {
-    let missing = atomic_scratch_max_missing(ctx);
-    if ctx.index == 0u && missing != 0u {
-        atomicMax(destination, missing);
-    }
+    arena_report_exhaustion(&atomic_scratch_arena, destination, ctx);
 }

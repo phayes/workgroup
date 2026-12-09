@@ -33,9 +33,9 @@ pub mod wgpu;
 /// and requires subgroup support on the device.
 pub const SUBGROUPS_FEATURE: &str = "subgroups";
 
-/// The WESL feature flag that enables functions taking pointers to storage, such
-/// as `scratch_report_exhaustion`. It needs a Naga that supports WGSL's
-/// `unrestricted_pointer_parameters` language feature.
+/// The WESL feature flag that enables every function in `workgroup::scratch` and
+/// `workgroup::arena`. Set it when a shader uses either module. It needs a Naga
+/// that supports WGSL's `unrestricted_pointer_parameters` language feature.
 pub const POINTERS_FEATURE: &str = "unrestricted_pointer_parameters";
 
 /// The `workgroup` WESL package and its module tree.

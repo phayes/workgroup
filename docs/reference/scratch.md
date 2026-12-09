@@ -10,6 +10,10 @@ bind-group entry required for the scratch memory itself.
 Use of shared scratch buffers is *optional*. They will be compiled out by an
 optimizing compiler if unused.
 
+Every function here requires the WESL `unrestricted_pointer_parameters`
+flag and a compiler supporting that WGSL language feature. Without the
+flag, the module provides only the buffers and their capacity overrides.
+
 ## Example: Exchanging neighboring values
 
 Each invocation calls this helper with its own value and entry-point context.
@@ -113,12 +117,15 @@ results, especially as indices or values that control later calls. It returns
 the largest shortfall from either end during this workgroup's lifetime, or
 zero if no nonzero request failed. Releases and reports do not clear it.
 
+The `*_try_acquire` functions reserve a region the same way but record no
+shortfall when it does not fit. Use them to take a larger region when there
+is room and fall back to a smaller one otherwise, so that only a request
+you cannot do without is recorded.
+
 Use `*_report_exhaustion` to merge shortfalls into host-readable storage.
-These helpers require `unrestricted_pointer_parameters`. Without that
-feature, read the shortfall collectively, then have invocation zero merge it
-into a storage atomic with `atomicMax`. Give each buffer a separate slot,
-zero it before dispatch, and ensure all invocations reach reporting even on
-failure paths. See [allocation failures and retries](../exhaustion.md).
+Give each buffer a separate slot, zero it before dispatch, and ensure all
+invocations reach reporting even on failure paths. See
+[allocation failures and retries](../exhaustion.md).
 
 A shortfall guides the next capacity choice but does not guarantee that the
 retry will succeed: later requests may have been skipped, free blocks may be
@@ -192,6 +199,7 @@ Initialize with `atomicStore` and use atomic operations for every access.
 ### `scratch_acquire`
 
 ```wgsl
+@if(unrestricted_pointer_parameters)
 public fn scratch_acquire(length: u32, ctx: WorkgroupContext) -> u32
 ```
 
@@ -209,9 +217,34 @@ for each invocation's unchanged entry-point `ctx`.
 Uses two workgroup barriers. Release successful regions with
 [`scratch_release`](#scratch_release) in reverse acquisition order.
 
+### `scratch_try_acquire`
+
+```wgsl
+@if(unrestricted_pointer_parameters)
+public fn scratch_try_acquire(length: u32, ctx: WorkgroupContext) -> u32
+```
+
+Reserves `length` contiguous words at the stack end of `scratch` when they
+are free and returns the first word's offset, as
+[`scratch_acquire`](#scratch_acquire) does, but records no shortfall when
+they are not. Use it to take a larger region when there is room and fall
+back to a smaller one otherwise.
+
+Returns `ARENA_EXHAUSTED` for zero length or insufficient space between the
+two ends. Failure leaves live regions and `scratch_max_missing` unchanged.
+The result is workgroup-uniform, so it can guard a branch containing
+collective calls.
+
+Follow the [participation rules](#participation-and-memory-lifetime): all
+invocations call in uniform control flow with identical arguments, except
+for each invocation's unchanged entry-point `ctx`.
+Uses two workgroup barriers. Release successful regions with
+[`scratch_release`](#scratch_release) in reverse acquisition order.
+
 ### `scratch_release`
 
 ```wgsl
+@if(unrestricted_pointer_parameters)
 public fn scratch_release(first: u32, ctx: WorkgroupContext)
 ```
 
@@ -230,6 +263,7 @@ accesses.
 ### `scratch_pool_acquire`
 
 ```wgsl
+@if(unrestricted_pointer_parameters)
 public fn scratch_pool_acquire(length: u32, ctx: WorkgroupContext) -> u32
 ```
 
@@ -248,9 +282,33 @@ for each invocation's unchanged entry-point `ctx`.
 Uses two workgroup barriers. Release successful regions in any order with
 [`scratch_pool_release`](#scratch_pool_release), keeping the original requested length.
 
+### `scratch_pool_try_acquire`
+
+```wgsl
+@if(unrestricted_pointer_parameters)
+public fn scratch_pool_try_acquire(length: u32, ctx: WorkgroupContext) -> u32
+```
+
+Reserves at least `length` contiguous words at the pool end of `scratch`
+when a run of blocks is free and returns the first word's offset, as
+[`scratch_pool_acquire`](#scratch_pool_acquire) does, but records no
+shortfall when none is. The region is rounded up to whole blocks.
+
+Returns `ARENA_EXHAUSTED` for zero length, a disabled pool end, or no free
+run of blocks that fits above the stack end. Failure leaves live regions
+and `scratch_max_missing` unchanged. The result is workgroup-uniform and
+can guard a branch containing collective calls.
+
+Follow the [participation rules](#participation-and-memory-lifetime): all
+invocations call in uniform control flow with identical arguments, except
+for each invocation's unchanged entry-point `ctx`.
+Uses two workgroup barriers. Release successful regions in any order with
+[`scratch_pool_release`](#scratch_pool_release), keeping the original requested length.
+
 ### `scratch_pool_release`
 
 ```wgsl
+@if(unrestricted_pointer_parameters)
 public fn scratch_pool_release(first: u32, length: u32, ctx: WorkgroupContext)
 ```
 
@@ -270,6 +328,7 @@ synchronize storage-buffer accesses.
 ### `scratch_max_missing`
 
 ```wgsl
+@if(unrestricted_pointer_parameters)
 public fn scratch_max_missing(ctx: WorkgroupContext) -> u32
 ```
 
@@ -294,7 +353,6 @@ public fn scratch_report_exhaustion(
 ```
 
 Merges `scratch`'s largest shortfall into `destination` with `atomicMax`.
-Requires the `unrestricted_pointer_parameters` WESL feature.
 
 Use a separate storage atomic for each buffer, initialized to zero before
 dispatch. Workgroups sharing a slot must use the same buffer capacity.
@@ -312,6 +370,7 @@ it does not publish other storage writes or signal dispatch completion.
 ### `atomic_scratch_acquire`
 
 ```wgsl
+@if(unrestricted_pointer_parameters)
 public fn atomic_scratch_acquire(length: u32, ctx: WorkgroupContext) -> u32
 ```
 
@@ -329,9 +388,34 @@ for each invocation's unchanged entry-point `ctx`.
 Uses two workgroup barriers. Release successful regions with
 [`atomic_scratch_release`](#atomic_scratch_release) in reverse acquisition order.
 
+### `atomic_scratch_try_acquire`
+
+```wgsl
+@if(unrestricted_pointer_parameters)
+public fn atomic_scratch_try_acquire(length: u32, ctx: WorkgroupContext) -> u32
+```
+
+Reserves `length` contiguous words at the stack end of `atomic_scratch`
+when they are free and returns the first word's offset, as
+[`atomic_scratch_acquire`](#atomic_scratch_acquire) does, but records no
+shortfall when they are not. Use it to take a larger region when there is
+room and fall back to a smaller one otherwise.
+
+Returns `ARENA_EXHAUSTED` for zero length or insufficient space between the
+two ends. Failure leaves live regions and `atomic_scratch_max_missing`
+unchanged. The result is workgroup-uniform, so it can guard a branch
+containing collective calls.
+
+Follow the [participation rules](#participation-and-memory-lifetime): all
+invocations call in uniform control flow with identical arguments, except
+for each invocation's unchanged entry-point `ctx`.
+Uses two workgroup barriers. Release successful regions with
+[`atomic_scratch_release`](#atomic_scratch_release) in reverse acquisition order.
+
 ### `atomic_scratch_release`
 
 ```wgsl
+@if(unrestricted_pointer_parameters)
 public fn atomic_scratch_release(first: u32, ctx: WorkgroupContext)
 ```
 
@@ -350,6 +434,7 @@ accesses.
 ### `atomic_scratch_pool_acquire`
 
 ```wgsl
+@if(unrestricted_pointer_parameters)
 public fn atomic_scratch_pool_acquire(length: u32, ctx: WorkgroupContext) -> u32
 ```
 
@@ -368,9 +453,34 @@ for each invocation's unchanged entry-point `ctx`.
 Uses two workgroup barriers. Release successful regions in any order with
 [`atomic_scratch_pool_release`](#atomic_scratch_pool_release), keeping the original requested length.
 
+### `atomic_scratch_pool_try_acquire`
+
+```wgsl
+@if(unrestricted_pointer_parameters)
+public fn atomic_scratch_pool_try_acquire(length: u32, ctx: WorkgroupContext) -> u32
+```
+
+Reserves at least `length` contiguous words at the pool end of
+`atomic_scratch` when a run of blocks is free and returns the first word's
+offset, as [`atomic_scratch_pool_acquire`](#atomic_scratch_pool_acquire)
+does, but records no shortfall when none is. The region is rounded up to
+whole blocks.
+
+Returns `ARENA_EXHAUSTED` for zero length, a disabled pool end, or no free
+run of blocks that fits above the stack end. Failure leaves live regions
+and `atomic_scratch_max_missing` unchanged. The result is workgroup-uniform
+and can guard a branch containing collective calls.
+
+Follow the [participation rules](#participation-and-memory-lifetime): all
+invocations call in uniform control flow with identical arguments, except
+for each invocation's unchanged entry-point `ctx`.
+Uses two workgroup barriers. Release successful regions in any order with
+[`atomic_scratch_pool_release`](#atomic_scratch_pool_release), keeping the original requested length.
+
 ### `atomic_scratch_pool_release`
 
 ```wgsl
+@if(unrestricted_pointer_parameters)
 public fn atomic_scratch_pool_release(first: u32, length: u32, ctx: WorkgroupContext)
 ```
 
@@ -390,6 +500,7 @@ synchronize storage-buffer accesses.
 ### `atomic_scratch_max_missing`
 
 ```wgsl
+@if(unrestricted_pointer_parameters)
 public fn atomic_scratch_max_missing(ctx: WorkgroupContext) -> u32
 ```
 
@@ -414,7 +525,6 @@ public fn atomic_scratch_report_exhaustion(
 ```
 
 Merges `atomic_scratch`'s largest shortfall into `destination` with `atomicMax`.
-Requires the `unrestricted_pointer_parameters` WESL feature.
 
 Use a separate storage atomic for each buffer, initialized to zero before
 dispatch. Workgroups sharing a slot must use the same buffer capacity.

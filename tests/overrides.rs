@@ -12,7 +12,7 @@ use wesl::{
     syntax::ModulePath,
 };
 use workgroup::{
-    SUBGROUPS_FEATURE,
+    POINTERS_FEATURE, SUBGROUPS_FEATURE,
     config::{Pools, WorkgroupConfig},
 };
 
@@ -31,7 +31,8 @@ impl Resolver for Main {
     }
 }
 
-/// Links `source` as `package::main` against the `workgroup` package.
+/// Links `source` as `package::main` against the `workgroup` package, with
+/// [`POINTERS_FEATURE`] on unless `features` turns it off.
 fn link(source: &str, features: &[(&str, bool)]) -> String {
     let mut packages = PackageResolver::new();
     packages.add_package(&workgroup::workgroup::PACKAGE);
@@ -39,6 +40,7 @@ fn link(source: &str, features: &[(&str, bool)]) -> String {
     router.mount_resolver("package".parse().unwrap(), Main(source.to_owned()));
     router.mount_fallback_resolver(packages);
     let mut options = wesl::CompileOptions::default();
+    options.features.set(POINTERS_FEATURE, true);
     for &(name, enabled) in features {
         options.features.set(name, enabled);
     }
