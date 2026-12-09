@@ -11,8 +11,7 @@ The API is experimental and the package is not published yet.
 
 ## Getting started
 
-Read the [workgroup book](https://phayes.github.io/workgroup/) online. Its
-source lives in [docs/](docs/introduction.md), and it includes:
+Read the [workgroup book](https://phayes.github.io/workgroup/) online.
 
 - [Rust and wgpu](docs/rust-applications.md): a complete application that
   links a shader, writes 1,000 values, and reads them back.
