@@ -11,7 +11,7 @@ use wesl::{
     resolver::{PackageResolver, Router},
     syntax::ModulePath,
 };
-use workgroup::{
+use crate::{
     POINTERS_FEATURE, SUBGROUPS_FEATURE,
     config::{Pools, WorkgroupConfig},
 };
@@ -35,7 +35,7 @@ impl Resolver for Main {
 /// [`POINTERS_FEATURE`] on unless `features` turns it off.
 fn link(source: &str, features: &[(&str, bool)]) -> String {
     let mut packages = PackageResolver::new();
-    packages.add_package(&workgroup::workgroup::PACKAGE);
+    packages.add_package(&crate::workgroup::PACKAGE);
     let mut router = Router::new();
     router.mount_resolver("package".parse().unwrap(), Main(source.to_owned()));
     router.mount_fallback_resolver(packages);

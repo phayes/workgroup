@@ -4,7 +4,7 @@
 
 use std::path::Path;
 use wesl::mangler::EscapeMangler;
-use workgroup::{
+use crate::{
     POINTERS_FEATURE,
     config::{Pools, WorkgroupConfig},
     exhaustion::next_capacity,
@@ -17,9 +17,9 @@ const WORKGROUPS: u32 = 4;
 /// Links the report shader through the `workgroup` package dependency.
 fn link() -> String {
     let mut options = wesl::CompileOptions::default();
-    options.dependencies.push(&workgroup::workgroup::PACKAGE);
+    options.dependencies.push(&crate::workgroup::PACKAGE);
     options.features.set(POINTERS_FEATURE, true);
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/gpu/exhaustion_report.wesl");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/exhaustion_report.wesl");
     wesl::Compiler::new(options)
         .compile(path)
         .unwrap()

@@ -23,6 +23,8 @@
 
 pub mod config;
 pub mod exhaustion;
+#[cfg(test)]
+mod tests;
 #[cfg(feature = "wgpu")]
 pub mod wgpu;
 

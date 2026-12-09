@@ -28,7 +28,3 @@ wgpu = { git = "https://github.com/phayes/wgpu", rev = "2227b0f3898bc606d07ef5c5
 [dev-dependencies]
 naga = { git = "https://github.com/phayes/wgpu", rev = "2227b0f3898bc606d07ef5c5614961d49741beba", features = ["wgsl-in"] }
 pollster = "1.0"
-
-[[test]]
-name = "exhaustion_gpu"
-required-features = ["wgpu"]

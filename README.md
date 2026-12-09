@@ -13,17 +13,17 @@ The API is experimental and the package is not published yet.
 
 Read the [workgroup book](https://phayes.github.io/workgroup/) online.
 
-- [Host Example: Rust](docs/src/rust-applications.md): a complete application that
+- [Host Example: Rust](https://phayes.github.io/workgroup/rust-applications.html): a complete application that
   links a shader, writes 1,000 values, and reads them back.
-- [Host Example: JavaScript](docs/src/js-ts-applications.md): the browser equivalent,
+- [Host Example: JavaScript](https://phayes.github.io/workgroup/js-ts-applications.html): the browser equivalent,
   including the recorded JS linker compatibility blocker.
-- [Workgroup size and context](docs/src/integration.md): pipeline constants,
+- [Workgroup size and context](https://phayes.github.io/workgroup/integration.html): pipeline constants,
   dimensions, and builtin inputs in library functions.
-- [Shared scratch memory](docs/src/scratch-memory.md): a complete exchange example
+- [Shared scratch memory](https://phayes.github.io/workgroup/scratch-memory.html): a complete exchange example
   and the rules for capacity, lifetime, and synchronization.
-- [Allocation failures and retries](docs/src/exhaustion.md): result checks,
+- [Allocation failures and retries](https://phayes.github.io/workgroup/exhaustion.html): result checks,
   reporting, and retrying with more memory.
-- [Writing library functions](docs/src/scratch-memory.md#writing-library-functions):
+- [Writing library functions](https://phayes.github.io/workgroup/scratch-memory.html#writing-library-functions):
   what to document and test when sharing scratch memory with callers.
 
 ## Shader package
@@ -63,7 +63,7 @@ options.dependencies.push(&workgroup::workgroup::PACKAGE);
 The crate also provides configuration and validation helpers. Its optional
 `wgpu` feature adds device-limit checks and exhaustion-report readback using
 the wgpu/Naga revision pinned in [Cargo.toml](Cargo.toml). See the
-[Rust helper reference](docs/src/host-api.md) and [toolchain support](docs/src/compatibility.md).
+[Rust helper reference](https://phayes.github.io/workgroup/host-api.html) and [toolchain support](https://phayes.github.io/workgroup/compatibility.html).
 
 ## AI Usage Policy
 AI use is allowed for the following:
