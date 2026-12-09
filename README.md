@@ -36,21 +36,24 @@ Make this repository's `shaders/` available to your WESL linker as `workgroup`.
 The application and all its libraries must resolve it to the same package
 instance so they share one configuration and one pair of scratch buffers.
 
-The [module reference](docs/reference/index.md) covers three modules:
+The [module reference](https://phayes.github.io/workgroup/reference/index.html)
+covers three modules:
 
-- `workgroup::context`: workgroup-size overrides, requirement checks, and
-  invocation inputs in `WorkgroupContext`.
-- `workgroup::scratch`: shared ordinary and atomic scratch buffers.
-- `workgroup::arena`: stack and pool allocation over workgroup arrays you
-  declare yourself.
+- [`workgroup::context`](https://phayes.github.io/workgroup/reference/context.html):
+  workgroup-size overrides, requirement checks, and invocation inputs in
+  `WorkgroupContext`.
+- [`workgroup::scratch`](https://phayes.github.io/workgroup/reference/scratch.html):
+  shared ordinary and atomic scratch buffers.
+- [`workgroup::arena`](https://phayes.github.io/workgroup/reference/arena.html):
+  stack and pool allocation over workgroup arrays you declare yourself.
 
 ## Rust integration
 
-For a local checkout, add a path dependency, adjusting the path as needed:
+The crate is not on crates.io yet, so add it as a git dependency:
 
 ```toml
 [dependencies]
-workgroup = { path = "../workgroup" }
+workgroup = { git = "https://github.com/phayes/workgroup" }
 wesl = "=0.6.0"
 ```
 

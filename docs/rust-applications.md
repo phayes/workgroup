@@ -20,7 +20,7 @@ workgroup-example/
   src/main.rs
 ```
 
-Use this `Cargo.toml`, adjusting the path to your checkout:
+Use this `Cargo.toml`:
 
 ```toml
 [package]
@@ -29,7 +29,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-workgroup = { path = "../workgroup", features = ["wgpu"] }
+workgroup = { git = "https://github.com/phayes/workgroup", features = ["wgpu"] }
 wesl = "=0.6.0"
 pollster = "1.0"
 wgpu = { git = "https://github.com/phayes/wgpu", rev = "2227b0f3898bc606d07ef5c5614961d49741beba" }
@@ -37,7 +37,7 @@ wgpu = { git = "https://github.com/phayes/wgpu", rev = "2227b0f3898bc606d07ef5c5
 
 The `workgroup` Cargo feature `wgpu` enables the host helpers used below. The
 application and crate use the same wgpu revision so their types agree. The
-package is not published yet, so this example uses a path dependency.
+package is not on crates.io yet, so this example uses a git dependency.
 
 ## The shader
 
