@@ -346,12 +346,8 @@ public fn arena_acquire(
 ) -> Allocation
 ```
 
-Reserves exactly `length` contiguous array elements at the stack end and
-returns their first index and reserved length as an `Allocation`.
-
-Zero length or insufficient space between the stack and pool causes
-failure. Check `allocation_ok(allocation)` before use. Failed nonzero
-requests update the exhaustion record; zero-length requests do not.
+Failed nonzero requests update the exhaustion record.
+Interested hosts can check this to detect memory exaustion.
 
 Workgroup collective; compute stage only. All invocations must call in
 uniform control flow with the same arena and arguments, passing their own
@@ -396,50 +392,6 @@ entry-point `ctx` unchanged. Initialize the arena with `arena_init` first.
   stack acquisition order.
 - Uses two workgroup barriers.
 
-### `arena_stack_claim`
-
-```wgsl
-@if(unrestricted_pointer_parameters)
-public fn arena_stack_claim(
-    arena: ptr<workgroup, Arena>,
-    capacity: u32,
-    block_words: u32,
-    length: u32,
-    record: bool,
-    ctx: WorkgroupContext,
-) -> Allocation
-```
-
-Reserves exactly `length` contiguous array elements at the stack end and
-returns their first index and reserved length as an `Allocation`.
-
-Pass capacity and pool block size explicitly on every call. This form
-supports a zero-initialized `Arena` without `arena_init`, as used by
-`workgroup::scratch`. Otherwise, prefer `arena_acquire` or
-`arena_try_acquire`.
-
-Use the same `capacity` and `block_words` for every claim on this arena,
-with a backing array of at least `capacity` elements. These functions do
-not read the capacity and block size stored by `arena_init`; do not mix
-them with acquire functions that do.
-
-Zero length or insufficient space between the stack and pool causes
-failure. Check `allocation_ok(allocation)` before use. Set `record` to
-`true` to record the shortfall from a failed nonzero request, or `false`
-to leave the exhaustion record unchanged.
-
-Workgroup collective; compute stage only. All invocations must call in
-uniform control flow with the same arena and arguments, passing their own
-entry-point `ctx` unchanged.
-
-- The result is workgroup-uniform, so a success check may guard collective
-  calls.
-- The region does not overlap live allocations. Initialize elements before
-  reading them.
-- Pass the returned allocation to `arena_release` in reverse
-  stack acquisition order.
-- Uses two workgroup barriers.
-
 ### `arena_release`
 
 ```wgsl
@@ -461,8 +413,8 @@ entry-point `ctx` unchanged.
 The caller must meet these requirements; they are not checked at runtime:
 
 - Pass the successful, unreleased `Allocation` returned by
-  `arena_acquire`, `arena_try_acquire`, or `arena_stack_claim` on this
-  arena. Never pass a failed allocation.
+  `arena_acquire` or `arena_try_acquire` on this arena. Never pass a
+  failed allocation.
 - Release all later stack allocations first.
 - Every invocation must finish accessing the region before release.
 
@@ -534,49 +486,6 @@ entry-point `ctx` unchanged. Initialize the arena with `arena_init` first.
   order.
 - Uses two workgroup barriers.
 
-### `arena_pool_claim`
-
-```wgsl
-@if(unrestricted_pointer_parameters)
-public fn arena_pool_claim(
-    arena: ptr<workgroup, Arena>,
-    capacity: u32,
-    block_words: u32,
-    length: u32,
-    record: bool,
-    ctx: WorkgroupContext,
-) -> Allocation
-```
-
-Reserves contiguous pool blocks for `length` array elements. On success,
-the returned `Allocation.length` is the request rounded up to a multiple
-of `block_words`; all of those elements are available to use.
-
-Pass capacity and pool block size explicitly, as with `arena_stack_claim`.
-Otherwise, prefer `arena_pool_acquire` or `arena_pool_try_acquire`.
-
-Use the same `capacity` and `block_words` for every claim on this arena,
-with a backing array of at least `capacity` elements. These functions do
-not read the capacity and block size stored by `arena_init`; do not mix
-them with acquire functions that do.
-
-Zero length, a disabled pool, or insufficient contiguous free blocks
-causes failure. Check `allocation_ok(allocation)` before use. Set `record`
-to `true` to record the shortfall from a failed nonzero request, or
-`false` to leave the exhaustion record unchanged.
-
-Workgroup collective; compute stage only. All invocations must call in
-uniform control flow with the same arena and arguments, passing their own
-entry-point `ctx` unchanged.
-
-- The result is workgroup-uniform, so a success check may guard collective
-  calls.
-- The region does not overlap live allocations. Initialize elements before
-  reading them.
-- Pass the returned allocation to `arena_pool_free` in any
-  order.
-- Uses two workgroup barriers.
-
 ### `arena_pool_release`
 
 ```wgsl
@@ -601,37 +510,6 @@ The caller must meet these requirements; they are not checked at runtime:
 - Pass the successful, unreleased `Allocation` returned by
   `arena_pool_acquire` or `arena_pool_try_acquire` on this arena. Never
   pass a failed allocation.
-- Every invocation must finish accessing the region before release.
-
-Uses two workgroup barriers so workgroup memory can be reused safely. Does
-not clear the array or synchronize storage-buffer accesses.
-
-### `arena_pool_free`
-
-```wgsl
-@if(unrestricted_pointer_parameters)
-public fn arena_pool_free(
-    arena: ptr<workgroup, Arena>,
-    capacity: u32,
-    block_words: u32,
-    allocation: Allocation,
-    ctx: WorkgroupContext,
-)
-```
-
-Releases all blocks reserved by `allocation`. Other stack and pool
-allocations remain live. Freed blocks next to the stack become available
-to it again.
-
-Workgroup collective; compute stage only. All invocations must call in
-uniform control flow with the same arena and arguments, passing their own
-entry-point `ctx` unchanged.
-
-The caller must meet these requirements; they are not checked at runtime:
-
-- Pass the successful, unreleased `Allocation` returned by
-  `arena_pool_claim` on this arena. Never pass a failed allocation.
-- Pass the same `capacity` and `block_words` used to acquire it.
 - Every invocation must finish accessing the region before release.
 
 Uses two workgroup barriers so workgroup memory can be reused safely. Does
