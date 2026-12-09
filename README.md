@@ -13,9 +13,9 @@ The API is experimental and the package is not published yet.
 
 Read the [workgroup book](https://phayes.github.io/workgroup/) online.
 
-- [Rust and wgpu](docs/rust-applications.md): a complete application that
+- [Host Example: Rust](docs/rust-applications.md): a complete application that
   links a shader, writes 1,000 values, and reads them back.
-- [JavaScript and WebGPU](docs/js-ts-applications.md): the browser equivalent,
+- [Host Example: JavaScript](docs/js-ts-applications.md): the browser equivalent,
   including the recorded JS linker compatibility blocker.
 - [Workgroup size and context](docs/integration.md): pipeline constants,
   dimensions, and builtin inputs in library functions.
@@ -23,8 +23,8 @@ Read the [workgroup book](https://phayes.github.io/workgroup/) online.
   and the rules for capacity, lifetime, and synchronization.
 - [Allocation failures and retries](docs/exhaustion.md): result checks,
   reporting, and retrying with more memory.
-- [Reusable shader functions](docs/library-authors.md): a library function
-  and its caller, with memory requirements and failure behavior.
+- [Writing library functions](docs/scratch-memory.md#writing-library-functions):
+  what to document and test when sharing scratch memory with callers.
 
 ## Shader package
 

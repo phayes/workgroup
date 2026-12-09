@@ -155,6 +155,11 @@ both its exchange and release inside `if first != ARENA_EXHAUSTED`.
 A condition such as `ctx.index < item_count` can differ between invocations;
 keep collective calls outside such a branch.
 
+When a value in workgroup memory controls a branch or loop containing
+collectives, read it with `workgroupUniformLoad` so WGSL's uniformity analysis
+can establish that every invocation receives the same value. Allocation
+offsets and `*_max_missing` results are already workgroup-uniform.
+
 Acquiring memory does not initialize its contents. Add a barrier between
 writes and reads by different invocations, and between the last reads of one
 phase and writes that reuse the same words. Each acquire and release performs
@@ -177,3 +182,20 @@ portion; see [device limits](host-api.md#device-limits) for an example.
 A larger capacity requires a new pipeline and must still fit the device's
 workgroup-storage limit. If you need the same stack-and-pool allocator for an
 array you declare yourself, use [`workgroup::arena`](reference/arena.md).
+
+## Writing library functions
+
+Tell callers which invocations must participate, what workgroup size the
+function needs, and how much free space it needs in each scratch buffer.
+Include space used by nested calls and any private workgroup variables.
+Explain who owns borrowed regions and what the function returns when an
+allocation fails.
+
+Put any required [workgroup checks](integration.md#workgroup-requirements)
+inside the function, and document them so the host application can validate
+the configuration too.
+
+Test repeated calls, calls while a parent allocation is live, and allocation
+failure. Check that the function preserves the parent's data and releases its
+temporary allocations before returning. A single successful call at offset
+zero can miss these bugs.

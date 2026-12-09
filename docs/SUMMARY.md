@@ -2,17 +2,16 @@
 
 [Introduction](introduction.md)
 
-# Getting started
+# Host Examples
 
-- [Rust and wgpu](rust-applications.md)
-- [JavaScript and WebGPU](js-ts-applications.md)
+- [Host Example: Rust](rust-applications.md)
+- [Host Example: JavaScript](js-ts-applications.md)
 
 # Using workgroup
 
 - [Workgroup size and context](integration.md)
 - [Shared scratch memory](scratch-memory.md)
 - [Allocation failures and retries](exhaustion.md)
-- [Reusable shader functions](library-authors.md)
 - [Toolchain support](compatibility.md)
 - [Troubleshooting](known_issues.md)
 

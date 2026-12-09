@@ -2,7 +2,7 @@
 
 The companion crate packages the shader sources and helps a Rust application
 configure pipelines, check device limits, and read allocation reports.
-For a complete application, start with [Rust and wgpu](rust-applications.md).
+For a complete application, start with [Host Example: Rust](rust-applications.md).
 For full Rust signatures and error types, run `cargo doc --all-features --open`.
 
 ## Shader package

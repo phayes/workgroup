@@ -1,4 +1,4 @@
-# JavaScript and WebGPU
+# Host Example: JavaScript
 
 This chapter shows the browser equivalent of the [Rust example](rust-applications.md):
 a shader writes `0` through `999`, and the application reads and checks the
@@ -6,9 +6,8 @@ values. Vite loads the WESL files as strings; the `wesl` library links them
 before WebGPU creates the pipeline.
 
 **Shader linking is blocked with the tested `wesl` 0.7.31 release.** It rejects
-this package's `public` qualifiers. The source below preserves the intended
-WESL syntax and needs a compatible linker to run. TypeScript checking and bundling can run independently. Verifying GPU
-execution requires a compatible shader linker. Use the Rust tutorial for the book's runnable starting point.
+this package's `public` qualifiers. This example assumes an updated `wesl`
+with support for public functions.
 
 ## Project files
 

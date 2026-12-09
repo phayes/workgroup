@@ -1,53 +1,49 @@
 # workgroup
 
-When several shader libraries run in the same compute workgroup, they need to
-agree on its size and share its limited temporary memory. `workgroup` is a WESL
-package that gives them a common configuration and reusable scratch buffers.
-The application chooses the sizes when it creates a pipeline. Library code
-uses those values without needing its own set of configuration options.
+`workgroup` is an experimental [WESL](https://wesl-lang.dev) package for compute
+shaders that share workgroup configuration and temporary memory across
+libraries. The package is experimental, its API may change, and it is not published yet.
 
-For example, a kernel might call a reduction, then a sort. If each function
-borrows temporary memory and releases it before returning, both can use the
-same buffer. The application needs enough space for whichever operation uses
-more memory. If one calls the other while keeping its own allocation, it needs
-enough for both.
+It has the following goals:
 
-Reductions, scans, sorting, and other collective algorithms come from
-libraries such as [Nibe](https://github.com/phayes/nibe).
+1. A single place for host applications to declare workgroup geometry (workgroup-size, subgroups etc), where all downstream WESL package can reference the same shared value.
+
+2. Cooperative management of workgroup memory, where all downstream WESL packages can cooperatively aquire and release workgroup memory. This relieves memory pressure for large complex kernels and enables better occupancy. 
 
 ## Your first shader
 
-Start with [Rust and wgpu](rust-applications.md) for a complete example that
+Start with [Host Example: Rust](rust-applications.md) for a complete example that
 writes 1,000 values on the GPU and reads them back. The
-[JavaScript and WebGPU](js-ts-applications.md) chapter shows the equivalent
+[Host Example: JavaScript](js-ts-applications.md) chapter shows the equivalent
 browser application and explains a known linker compatibility blocker.
-
-The package is experimental, its API may change, and it is not published yet.
-The examples use a local checkout. Rust host helpers are optional; the shader
-package can be used from any host language with a compatible WESL toolchain.
-
-This book assumes you can read a small WGSL compute shader and are familiar
-with buffers, bindings, and compute pipelines. WESL adds imports so a shader
-can use functions and declarations from other modules.
 
 ## How the pieces fit together
 
-The application owns the entry point and creates the pipeline. It sets the
-workgroup size, chooses scratch capacities, binds storage buffers, and submits
-the dispatch. Each *invocation* is one execution of the entry-point function;
-a *workgroup* is a group of invocations that can share workgroup memory and
-synchronize with barriers.
+The host application decides how much work to run on the GPU. It provides the
+shader’s entry-point function, sets the workgroup size, and launches the work.
 
-Inside the shader, `workgroup::context` supplies the shared size and
-`WorkgroupContext`, which carries each invocation's builtin inputs into library
-functions. `workgroup::scratch` supplies temporary memory. For an array you
-want to manage yourself, `workgroup::arena` supplies the same allocator
-separately: a stack end for temporary regions and a pool end for regions
-released in any order.
+For example, a workgroup size of 128 means that 128 *invocations* each run the
+entry-point function. Together, they form one *workgroup*. They can exchange
+values through shared memory and use barriers to wait for one another.
 
-The application and every shader dependency must resolve `workgroup` to the
-same package instance. That is how they share one configuration and one pair
-of scratch buffers. The getting-started examples show how to register it.
+`workgroup` helps the shader and its libraries agree on the workgroup size and
+share temporary memory:
+
+- `workgroup::context` provides the shared size and a `WorkgroupContext`. Each
+  invocation passes its context to library functions so they know, for example,
+  its index within the workgroup.
+- `workgroup::scratch` provides temporary memory that functions can borrow and
+  release. Each workgroup has its own scratch buffers.
+- `workgroup::arena` provides the allocator separately, for code that needs to
+  manage its own workgroup array.
+
+Suppose the shader calls two library functions in sequence. The first borrows
+scratch memory and releases it when finished. The second can then reuse that
+space. This lets both libraries work within one shared memory budget.
+
+For this to work, the host application and its shader libraries must all use
+the same instance of the `workgroup` package. The getting-started examples show
+how to register it with the WESL linker.
 
 ## Beyond the first example
 
@@ -57,8 +53,8 @@ walks through exchanging values between invocations, followed by
 [allocation failures and retries](exhaustion.md).
 
 If you are building a library for other shaders,
-[reusable shader functions](library-authors.md) explains how to share memory
-with callers and document your function's requirements.
+[writing library functions](scratch-memory.md#writing-library-functions)
+explains what to document and test.
 
 Use the [shader reference](reference/index.md) and [Rust helper reference](host-api.md)
 when you need a particular signature, default, or precondition.

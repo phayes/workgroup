@@ -1,4 +1,4 @@
-# Rust and wgpu
+# Host Example: Rust
 
 This application writes the numbers `0` through `999` into a GPU buffer, reads
 them back, and checks the result. It uses 128 invocations per workgroup and

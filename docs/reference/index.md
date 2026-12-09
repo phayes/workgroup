@@ -14,8 +14,3 @@ and [shared scratch memory](../scratch-memory.md).
 
 All paths begin with `workgroup::`. Register one package instance so the
 application and its libraries use the same configuration and scratch buffers.
-
-The reference is generated from documentation comments in `shaders/*.wesl`.
-To update it, edit those comments and run `rust-script scripts/build_docs.rs`.
-The generated declarations include WESL's `public` and `@if` syntax; conditional
-APIs need the feature described on their page.
