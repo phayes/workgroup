@@ -22,7 +22,7 @@ wrapping the last one back to zero:
 public import workgroup::context::WORKGROUP_SIZE;
 public import workgroup::scratch::SCRATCH_SIZE;
 import workgroup::context::WorkgroupContext;
-import workgroup::arena::ARENA_EXHAUSTED;
+import workgroup::arena::allocation_ok;
 import workgroup::scratch::{
     scratch, scratch_acquire, scratch_release, scratch_max_missing
 };
@@ -32,13 +32,13 @@ import workgroup::scratch::{
 
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn main(ctx: WorkgroupContext) {
-    let first = scratch_acquire(WORKGROUP_SIZE, ctx);
-    if first != ARENA_EXHAUSTED {
-        scratch[first + ctx.index] = ctx.index;
+    let region = scratch_acquire(WORKGROUP_SIZE, ctx);
+    if allocation_ok(region) {
+        scratch[region.first + ctx.index] = ctx.index;
         workgroupBarrier();
         let neighbor = (ctx.index + 1u) % WORKGROUP_SIZE;
-        output[ctx.index] = scratch[first + neighbor];
-        scratch_release(first, ctx);
+        output[ctx.index] = scratch[region.first + neighbor];
+        scratch_release(region, ctx);
     }
 
     let shortfall = scratch_max_missing(ctx);
@@ -53,14 +53,16 @@ Set `WORKGROUP_SIZE` to 128 and dispatch **one workgroup**. Bind at least 128
 The default scratch capacity is sufficient. After completion, a zero report
 means the output is `1, 2, …, 127, 0`.
 
-`scratch_acquire` reserves one region for the whole workgroup and returns its
-first offset to every invocation. Each writes its own word. The barrier
+`scratch_acquire` reserves one region for the whole workgroup and returns the
+same `Allocation` to every invocation: `region.first` is the offset of the
+region's first word and `region.length` is the number of words reserved. Each
+invocation writes its own word. The barrier
 ensures all those writes finish before any invocation reads its neighbor's
 word. `scratch_release` waits for the accesses to finish and makes the region
 available again.
 
-If the region does not fit, every invocation receives `ARENA_EXHAUSTED` and
-skips the exchange. The final report tells the host to discard the output.
+If the region does not fit, every invocation receives a failed allocation,
+`allocation_ok(region)` is false, and they all skip the exchange. The final report tells the host to discard the output.
 [Allocation failures and retries](exhaustion.md) explains that path in detail.
 
 ## Ordinary and atomic words
@@ -71,9 +73,9 @@ it to `u32` on write and back to `f32` on read:
 
 ```wesl
 // Inside a successfully acquired region:
-scratch[first + ctx.index] = bitcast<u32>(value);
+scratch[region.first + ctx.index] = bitcast<u32>(value);
 workgroupBarrier();
-let neighbor_value = bitcast<f32>(scratch[first + neighbor]);
+let neighbor_value = bitcast<f32>(scratch[region.first + neighbor]);
 ```
 
 This fragment assumes `value: f32` and a valid `neighbor` index. Store vector
@@ -98,8 +100,8 @@ region before the second starts, 256 words suffice.
 
 If the first keeps its 128-word region while calling the second, both regions
 are live and the buffer needs 384 words. The second function's allocation
-begins after the first; it must always add its returned offset when indexing
-scratch.
+begins after the first; it must always add its allocation's `first` offset
+when indexing scratch.
 
 Release regions in the reverse order you acquired them. For allocations A,
 then B, release B, then A. A helper can borrow an existing region by offset,
@@ -116,7 +118,9 @@ collection kept across several algorithm steps, take it from the **pool end**
 instead. `scratch_pool_acquire` and `atomic_scratch_pool_acquire` claim space
 that grows down from the buffer's last word, and the matching
 `scratch_pool_release` and `atomic_scratch_pool_release` can release it in any
-order. Pass the release the same offset and length you acquired.
+order. Pass the release the allocation that acquire returned. A pool
+allocation's `length` can be larger than the length you asked for, because
+requests round up to whole blocks; you may use all of it.
 
 ![Stack and pool growing toward each other in a shared buffer](assets/workgroup-arena.svg)
 
@@ -146,19 +150,19 @@ buffers the linked shader actually uses; unused overrides may be removed.
 ## Participation and barriers
 
 All invocations must acquire and release in the same order, with the same
-lengths or offsets. Each passes its own, unchanged entry-point `ctx`. These
+lengths or allocations. Each passes its own, unchanged entry-point `ctx`. These
 calls contain barriers, so they must be in workgroup-uniform control flow:
 every invocation in a workgroup must take the same path through them.
 
 Allocation results are workgroup-uniform. That is why the example can put
-both its exchange and release inside `if first != ARENA_EXHAUSTED`.
+both its exchange and release inside `if allocation_ok(region)`.
 A condition such as `ctx.index < item_count` can differ between invocations;
 keep collective calls outside such a branch.
 
 When a value in workgroup memory controls a branch or loop containing
 collectives, read it with `workgroupUniformLoad` so WGSL's uniformity analysis
-can establish that every invocation receives the same value. Allocation
-offsets and `*_max_missing` results are already workgroup-uniform.
+can establish that every invocation receives the same value. Allocations
+and `*_max_missing` results are already workgroup-uniform.
 
 Acquiring memory does not initialize its contents. Add a barrier between
 writes and reads by different invocations, and between the last reads of one

@@ -7,9 +7,9 @@ needed so the host can create a larger pipeline and try again.
 
 ## What a failure means
 
-An acquisition returns `ARENA_EXHAUSTED` when its length is zero or the request
-does not fit. Never use this value as an offset or pass it to a release
-function. Existing allocations remain valid.
+An acquisition returns a failed allocation when its length is zero or the
+request does not fit. Check every result with `allocation_ok` from
+`workgroup::arena`.
 
 For a failed nonzero request, the buffer records the **shortfall**: the
 requested length minus the free capacity. A 512-word buffer with 480 words
@@ -122,7 +122,8 @@ pass, and map that buffer as in the [browser example](js-ts-applications.md).
 
 ## A larger capacity for the next attempt
 
-If every report is zero, no nonzero allocation failed. If any report is
+If every report is zero, no `*_acquire` request failed; failed
+`*_try_acquire` requests are never recorded. If any report is
 nonzero, discard the attempt's output. Add each shortfall to its buffer's
 capacity and check the result against the available workgroup storage.
 

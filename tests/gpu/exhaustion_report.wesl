@@ -3,7 +3,7 @@
 // workgroup ID so the host can tell a maximum from a single report.
 public import workgroup::context::WORKGROUP_SIZE;
 public import workgroup::scratch::{SCRATCH_SIZE, ATOMIC_SCRATCH_SIZE};
-import workgroup::arena::ARENA_EXHAUSTED;
+import workgroup::arena::allocation_ok;
 import workgroup::context::WorkgroupContext;
 import workgroup::scratch::{
     scratch, scratch_acquire, scratch_release, scratch_report_exhaustion,
@@ -19,16 +19,16 @@ fn main(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let atomic = atomic_scratch_acquire(3u + group.x, ctx);
 
     // Touch successful regions so the pools stay in the linked shader.
-    if atomic != ARENA_EXHAUSTED {
+    if allocation_ok(atomic) {
         if ctx.index == 0u {
-            atomicStore(&atomic_scratch[atomic], 1u);
+            atomicStore(&atomic_scratch[atomic.first], 1u);
         }
         workgroupBarrier();
         atomic_scratch_release(atomic, ctx);
     }
-    if ordinary != ARENA_EXHAUSTED {
+    if allocation_ok(ordinary) {
         if ctx.index == 0u {
-            scratch[ordinary] = 1u;
+            scratch[ordinary.first] = 1u;
         }
         workgroupBarrier();
         scratch_release(ordinary, ctx);

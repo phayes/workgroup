@@ -1,4 +1,4 @@
-import workgroup::arena::ARENA_EXHAUSTED;
+import workgroup::arena::allocation_ok;
 import workgroup::context::WorkgroupContext;
 import workgroup::scratch::{
     SCRATCH_SIZE, ATOMIC_SCRATCH_SIZE,
@@ -15,7 +15,7 @@ fn test_zero_requests_and_successful_claims_do_not_report_exhaustion(ctx: Workgr
     let before = vec2u(scratch_max_missing(ctx), atomic_scratch_max_missing(ctx));
     let ordinary = scratch_acquire(1u, ctx);
     let atomic = atomic_scratch_acquire(3u, ctx);
-    if ordinary != ARENA_EXHAUSTED { scratch_release(ordinary, ctx); }
-    if atomic != ARENA_EXHAUSTED { atomic_scratch_release(atomic, ctx); }
+    if allocation_ok(ordinary) { scratch_release(ordinary, ctx); }
+    if allocation_ok(atomic) { atomic_scratch_release(atomic, ctx); }
     return vec4u(before, scratch_max_missing(ctx), atomic_scratch_max_missing(ctx));
 }

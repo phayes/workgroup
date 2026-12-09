@@ -265,16 +265,16 @@ fn context_fields_follow_the_subgroup_feature() {
 fn entry_points_retain_only_used_pools() {
     let source = "public import workgroup::context::WORKGROUP_SIZE;
         public import workgroup::scratch::SCRATCH_SIZE;
-        import workgroup::arena::ARENA_EXHAUSTED;
+        import workgroup::arena::allocation_ok;
         import workgroup::context::WorkgroupContext;
         import workgroup::scratch::{scratch, scratch_acquire, scratch_release};
         @compute @workgroup_size(WORKGROUP_SIZE)
         fn main(ctx: WorkgroupContext) {
-            let first = scratch_acquire(WORKGROUP_SIZE, ctx);
-            if first != ARENA_EXHAUSTED {
-                scratch[first + ctx.index] = ctx.index;
+            let region = scratch_acquire(WORKGROUP_SIZE, ctx);
+            if allocation_ok(region) {
+                scratch[region.first + ctx.index] = ctx.index;
                 workgroupBarrier();
-                scratch_release(first, ctx);
+                scratch_release(region, ctx);
             }
         }";
     let config = WorkgroupConfig::linear(7);
@@ -344,7 +344,7 @@ fn storage_estimate_matches_linked_shader() {
         fn main(ctx: WorkgroupContext) {
             let a = scratch_acquire(1u, ctx);
             let b = atomic_scratch_acquire(1u, ctx);
-            result = scratch[a] + atomicLoad(&atomic_scratch[b]);
+            result = scratch[a.first] + atomicLoad(&atomic_scratch[b.first]);
         }";
     for config in [
         WorkgroupConfig::linear(5),

@@ -1,12 +1,12 @@
 [book]
 title = "workgroup"
-src = "docs"
+src = "src"
 
 [build]
-build-dir = "target/book"
+build-dir = "../target/book"
 create-missing = false
 
 [output.html]
 default-theme = "light"
 preferred-dark-theme = "light"
-additional-css = ["docs/assets/machlight.css", "docs/assets/workgroup-docs.css"]
+additional-css = ["src/assets/machlight.css", "src/assets/workgroup-docs.css"]

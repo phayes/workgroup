@@ -32,10 +32,10 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Generate reference pages
-        run: rust-script scripts/build_docs.rs
+        run: rust-script docs/scripts/build_docs.rs
 
       - name: Build book
-        run: mdbook build
+        run: mdbook build docs
         env:
           MDBOOK_OUTPUT__HTML__SITE_URL: /${{ github.event.repository.name }}/
 

@@ -88,9 +88,9 @@ public override WORKGROUP_SIZE: u32 = WORKGROUP_SIZE_X * WORKGROUP_SIZE_Y * WORK
 // does not reject division by zero in the equivalent function-body expression.
 // The host must never set these overrides; doing so bypasses the requirements.
 // Unreferenced requirements are removed by the linker.
-override valid_workgroup: u32 = 1u / u32(WORKGROUP_SIZE > 0u);
-override valid_dimensions: u32 = 1u / u32(WORKGROUP_SIZE_X > 0u);
-override valid_power_of_two_workgroup: u32 = 1u
+override _valid_workgroup: u32 = 1u / u32(WORKGROUP_SIZE > 0u);
+override _valid_dimensions: u32 = 1u / u32(WORKGROUP_SIZE_X > 0u);
+override _valid_power_of_two_workgroup: u32 = 1u
     / u32(WORKGROUP_SIZE > 0u && (WORKGROUP_SIZE & (WORKGROUP_SIZE - 1u)) == 0u);
 
 /// Checks that `WORKGROUP_SIZE` is positive, in either configuration mode.
@@ -99,7 +99,7 @@ override valid_power_of_two_workgroup: u32 = 1u
 ///
 /// If the shader can reach this call, a zero total fails pipeline creation.
 public fn require_workgroup_config() {
-    _ = valid_workgroup;
+    _ = _valid_workgroup;
 }
 
 /// Checks that `WORKGROUP_SIZE_X` is positive. Call this in functions that
@@ -108,7 +108,7 @@ public fn require_workgroup_config() {
 /// If the shader can reach this call, scalar-only configuration fails pipeline
 /// creation because it leaves X at zero.
 public fn require_dimensional_config() {
-    _ = valid_dimensions;
+    _ = _valid_dimensions;
 }
 
 /// Checks that `WORKGROUP_SIZE` is positive and a power of two. Works with
@@ -116,5 +116,5 @@ public fn require_dimensional_config() {
 ///
 /// If the shader can reach this call, an incompatible total fails pipeline creation.
 public fn require_power_of_two_workgroup() {
-    _ = valid_power_of_two_workgroup;
+    _ = _valid_power_of_two_workgroup;
 }
