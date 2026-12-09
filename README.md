@@ -1,21 +1,17 @@
-# workgroup
 
 `workgroup` is an experimental [WESL](https://wesl-lang.dev) package for compute
 shaders that share workgroup configuration and temporary memory across
-libraries. The application chooses the workgroup size and scratch capacities;
-every shader dependency uses the same values.
+libraries. It has the following goals:
 
-A reduction and a sort can borrow the same scratch buffer in sequence, each
-releasing its region before the next starts. Nested operations can hold
-separate regions at the same time. Collective algorithms live in libraries
-such as [Nibe](https://github.com/phayes/nibe).
+1. A single place for host applications to declare workgroup geometry (workgroup-size, subgroups etc), where all downstream WESL package can reference the same shared value.
+
+2. Cooperative management of workgroup memory, where all downstream WESL packages can cooperatively aquire and release workgroup memory. This relieves memory pressure for large complex kernels and enables better occupancy. 
 
 The API is experimental and the package is not published yet.
 
 ## Getting started
 
-Read the [workgroup book](https://phayes.github.io/workgroup/) online. Its
-source lives in [docs/](docs/introduction.md), and it includes:
+Read the [workgroup book](https://phayes.github.io/workgroup/) online.
 
 - [Rust and wgpu](docs/rust-applications.md): a complete application that
   links a shader, writes 1,000 values, and reads them back.
@@ -83,3 +79,11 @@ Open `target/book/index.html`, or use `mdbook serve` for a local preview.
 
 Pushing a release tag such as `v1.2.3` publishes the book to
 <https://phayes.github.io/workgroup/>.
+
+
+## AI Usage Policy
+AI use is allowed for the following:
+
+ - Code exploration and understanding
+ - Generating tests
+ - Creating normal code / function blocks as long as the code is then reviewed by a human. 
