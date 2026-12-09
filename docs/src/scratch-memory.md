@@ -180,8 +180,9 @@ default total is 2,624 bytes.
 
 Add any workgroup variables declared by your application or other libraries,
 rounding each variable up to 16 bytes. Unused buffers are removed during
-linking. The Rust helper `scratch_storage_bytes` calculates the scratch
-portion; see [device limits](host-api.md#device-limits) for an example.
+linking. The Rust helpers `scratch_storage_bytes` and
+`atomic_scratch_storage_bytes` calculate the scratch portion; see
+[workgroup storage](host-api.md#workgroup-storage) for an example.
 
 A larger capacity requires a new pipeline and must still fit the device's
 workgroup-storage limit. If you need the same stack-and-pool allocator for an

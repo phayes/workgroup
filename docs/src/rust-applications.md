@@ -29,7 +29,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-workgroup = { git = "https://github.com/phayes/workgroup", features = ["wgpu"] }
+workgroup = { git = "https://github.com/phayes/workgroup" }
 wesl = "=0.6.0"
 pollster = "1.0"
 
@@ -38,9 +38,10 @@ pollster = "1.0"
 wgpu = { git = "https://github.com/phayes/wgpu", rev = "2227b0f3898bc606d07ef5c5614961d49741beba" }
 ```
 
-The `workgroup` Cargo feature `wgpu` enables the host helpers used below. The
-application and crate use the same wgpu revision so their types agree. The
-package is not on crates.io yet, so this example uses a git dependency.
+The package is not on crates.io yet, so this example uses a git dependency.
+If you later enable the `workgroup` Cargo feature `wgpu` for
+allocation-report readback, keep the application on this same wgpu revision
+so their types agree.
 
 ## The shader
 
@@ -109,8 +110,6 @@ async fn run() -> Result<()> {
     let (device, queue) = adapter.request_device(&Default::default()).await?;
 
     let config = WorkgroupConfig::linear(WORKGROUP_SIZE);
-    // This kernel declares no workgroup storage.
-    workgroup::wgpu::check_limits(&config, 0, &device.limits())?;
     let constants = config.pipeline_constants(&EscapeMangler)?;
     let constants: Vec<_> = constants
         .iter()
@@ -239,15 +238,14 @@ function, configure its buffer and include its storage in the device-limit
 check. For a kernel using only ordinary scratch:
 
 ```rust
-use workgroup::config::{Pools, WorkgroupConfig};
+use workgroup::config::WorkgroupConfig;
 
 let config = WorkgroupConfig::linear(128).with_scratch_words(1024);
-let bytes = config.scratch_storage_bytes(Pools {
-    ordinary: true,
-    atomic: false,
-})?;
 // Add other workgroup variables, each rounded up to 16 bytes, if present.
-workgroup::wgpu::check_limits(&config, bytes, &device.limits())?;
+let bytes = config.scratch_storage_bytes()?;
+if bytes > u64::from(device.limits().max_compute_workgroup_storage_size) {
+    return Err("scratch exceeds the device's workgroup storage".into());
+}
 let constants = config.pipeline_constants(&EscapeMangler)?;
 ```
 
@@ -263,5 +261,5 @@ For a reduction, supply the neutral value for invocations beyond the buffer
 and have every invocation participate. See
 [participation and barriers](scratch-memory.md#participation-and-barriers).
 
-The [Rust helper reference](host-api.md) covers storage estimates, subgroup
-setup, and allocation-report readback.
+The [Rust helper reference](host-api.md) covers storage estimates and
+allocation-report readback.

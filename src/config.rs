@@ -1,14 +1,15 @@
-//! Configure workgroup size and scratch memory for a compute pipeline.
+//! Choose how many GPU threads run in each workgroup and how much temporary
+//! (scratch) memory they share.
 //!
-//! Use [`WorkgroupConfig`] to choose the workgroup dimensions and, optionally,
-//! the capacities of the `scratch` and `atomic_scratch` buffers. Capacities are
-//! in four-byte words. Match the size mode to the shader's entry point, then
-//! use [`WorkgroupConfig::pipeline_constants`] when creating the pipeline.
+//! Build a [`WorkgroupConfig`] that matches your shader's workgroup size
+//! declaration, then pass its [`pipeline_constants`](WorkgroupConfig::pipeline_constants)
+//! to pipeline creation. For example, a shader using
+//! `@workgroup_size(WORKGROUP_SIZE)` can use the configuration below.
 //!
-//! [`WorkgroupConfig::validate`] checks that the workgroup total is nonzero
-//! and fits in a `u32`. Check any library-specific requirements separately,
-//! and use [`WorkgroupConfig::scratch_storage_bytes`] to help budget storage
-//! against the device's limits.
+//! [`WorkgroupConfig::validate`] checks only that the number of threads is
+//! nonzero and fits in a `u32`. Check any additional shader requirements and
+//! the device's workgroup limits separately. For scratch memory budgeting,
+//! see [`WorkgroupConfig::scratch_storage_bytes`].
 //!
 //! ```
 //! use wesl::mangler::EscapeMangler;
@@ -24,59 +25,42 @@
 use std::fmt;
 use wesl::{Mangler, syntax::ModulePath};
 
-/// Minimum default capacity of `atomic_scratch`, in four-byte words.
-/// The default is the larger of this value (32) and the workgroup's invocation
-/// count. An explicit capacity can be smaller.
-pub const MIN_DEFAULT_ATOMIC_SCRATCH_WORDS: u32 = 32;
+/// Lower bound for the default `atomic_scratch` capacity, in four-byte words.
+/// This does not restrict capacities explicitly chosen by the caller.
+const MIN_DEFAULT_ATOMIC_SCRATCH_WORDS: u32 = 32;
 
 /// Allocator state per scratch buffer, in bytes (32).
 /// Include this in the workgroup storage budget in addition to the buffer's array.
 pub const ARENA_METADATA_BYTES: u64 = 32;
 
-/// How the entry point declares its workgroup size.
+/// Which workgroup size constants the shader's entry point expects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WorkgroupSize {
-    /// Scalar mode: `@workgroup_size(WORKGROUP_SIZE)` with this total.
+enum WorkgroupSize {
+    /// Total thread count for `@workgroup_size(WORKGROUP_SIZE)`.
     Linear(u32),
-    /// Dimensional mode: `@workgroup_size(WORKGROUP_SIZE_X, WORKGROUP_SIZE_Y,
-    /// WORKGROUP_SIZE_Z)`. The shader derives `WORKGROUP_SIZE` as `x * y * z`.
-    Dims {
-        /// Invocations along X.
-        x: u32,
-        /// Invocations along Y.
-        y: u32,
-        /// Invocations along Z.
-        z: u32,
-    },
+    /// Thread counts along X, Y, and Z for
+    /// `@workgroup_size(WORKGROUP_SIZE_X, WORKGROUP_SIZE_Y, WORKGROUP_SIZE_Z)`.
+    /// The shader computes the total as `x * y * z`.
+    Dims { x: u32, y: u32, z: u32 },
 }
 
-/// Workgroup size and optional scratch capacities for one compute pipeline.
+/// Thread counts and shared scratch memory capacities for a compute pipeline.
 ///
-/// A `None` capacity keeps the shader default: four words per invocation for
-/// `scratch`, and `max(32, WORKGROUP_SIZE)` words for `atomic_scratch`.
-/// Each word is four bytes. Choose capacities for peak simultaneous use of
-/// each buffer's stack and pool ends.
+/// Use [`Self::linear`] when the shader declares a single workgroup size, or
+/// [`Self::dims`] when it declares X, Y, and Z sizes separately.
+///
+/// By default, `scratch` holds four words per thread, and `atomic_scratch`
+/// holds one word per thread with a minimum of 32 words. Each word is four
+/// bytes. Use [`Self::with_scratch_words`] and [`Self::with_atomic_scratch_words`]
+/// to choose other capacities. Each buffer's stack and pool allocations share
+/// its capacity, so allow enough space for all allocations held at the same time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WorkgroupConfig {
-    /// The workgroup size and the mode the entry point uses to declare it.
-    pub size: WorkgroupSize,
-    /// Ordinary scratch capacity (`SCRATCH_SIZE`) in 4-byte words, if overridden.
-    pub scratch_words: Option<u32>,
-    /// Atomic scratch capacity (`ATOMIC_SCRATCH_SIZE`) in 4-byte words, if overridden.
-    pub atomic_scratch_words: Option<u32>,
-}
-
-/// Selects which scratch buffers to count in the workgroup storage budget.
-///
-/// Despite the historical name, each field selects a whole buffer, including
-/// its stack and pool ends. Select only buffers retained in the linked shader;
-/// linking removes unused buffers and their overrides.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Pools {
-    /// Include `scratch` and its allocator state when true.
-    pub ordinary: bool,
-    /// Include `atomic_scratch` and its allocator state when true.
-    pub atomic: bool,
+    size: WorkgroupSize,
+    /// Explicit `SCRATCH_SIZE` in four-byte words; `None` keeps the shader default.
+    scratch_words: Option<u32>,
+    /// Explicit `ATOMIC_SCRATCH_SIZE` in four-byte words; `None` keeps the shader default.
+    atomic_scratch_words: Option<u32>,
 }
 
 /// A configuration the shader would reject, or one whose values overflow.
@@ -86,11 +70,6 @@ pub enum ConfigError {
     EmptyWorkgroup,
     /// `X * Y * Z`, or a scratch size derived from it, does not fit in a `u32`.
     Overflow,
-    /// A library requires dimensional mode, but the configuration is scalar or
-    /// has a zero X dimension.
-    NotDimensional,
-    /// A library requires a power-of-two total, and this total is not one.
-    NotPowerOfTwo(u32),
 }
 
 impl fmt::Display for ConfigError {
@@ -98,16 +77,6 @@ impl fmt::Display for ConfigError {
         match self {
             Self::EmptyWorkgroup => write!(f, "the workgroup has no invocations"),
             Self::Overflow => write!(f, "the workgroup or scratch size does not fit in a u32"),
-            Self::NotDimensional => write!(
-                f,
-                "dimensional configuration is required, with a nonzero WORKGROUP_SIZE_X"
-            ),
-            Self::NotPowerOfTwo(total) => {
-                write!(
-                    f,
-                    "a power-of-two workgroup is required, but the total is {total}"
-                )
-            }
         }
     }
 }
@@ -151,7 +120,7 @@ impl WorkgroupConfig {
 
     /// The workgroup's X, Y and Z sizes. Scalar mode gives `[total, 1, 1]`,
     /// which is what a scalar `@workgroup_size(WORKGROUP_SIZE)` declares.
-    pub fn dimensions(&self) -> [u32; 3] {
+    fn dimensions(&self) -> [u32; 3] {
         match self.size {
             WorkgroupSize::Linear(total) => [total, 1, 1],
             WorkgroupSize::Dims { x, y, z } => [x, y, z],
@@ -178,47 +147,21 @@ impl WorkgroupConfig {
         }
     }
 
-    /// Checks for dimensional mode with a nonzero X, as the shader's
-    /// `require_dimensional_config()` does, in addition to [`Self::validate`].
-    pub fn require_dimensional(&self) -> Result<(), ConfigError> {
-        self.validate()?;
-        match self.size {
-            WorkgroupSize::Dims { x, .. } if x > 0 => Ok(()),
-            _ => Err(ConfigError::NotDimensional),
-        }
-    }
-
-    /// Checks for a power-of-two total, as the shader's
-    /// `require_power_of_two_workgroup()` does, in addition to [`Self::validate`].
-    pub fn require_power_of_two(&self) -> Result<(), ConfigError> {
-        self.validate()?;
-        let total = self.total()?;
-        match total.is_power_of_two() {
-            true => Ok(()),
-            false => Err(ConfigError::NotPowerOfTwo(total)),
-        }
-    }
-
     /// Returns the `scratch` capacity in four-byte words: the explicit value,
     /// or four times the workgroup's invocation count when no value is set.
     ///
     /// Returns [`ConfigError::Overflow`] if computing the default overflows a `u32`.
     /// An explicit value is returned unchanged; this does not validate the configuration.
-    pub fn effective_scratch_words(&self) -> Result<u32, ConfigError> {
+    fn effective_scratch_words(&self) -> Result<u32, ConfigError> {
         match self.scratch_words {
             Some(words) => Ok(words),
             None => self.total()?.checked_mul(4).ok_or(ConfigError::Overflow),
         }
     }
 
-    /// Returns the `atomic_scratch` capacity in four-byte words: the explicit
-    /// value, or the larger of the invocation count and
-    /// [`MIN_DEFAULT_ATOMIC_SCRATCH_WORDS`] (32) when no value is set.
-    ///
-    /// Returns [`ConfigError::Overflow`] if computing the default workgroup total
-    /// overflows a `u32`. An explicit value is returned unchanged; this does not
-    /// validate the configuration.
-    pub fn effective_atomic_scratch_words(&self) -> Result<u32, ConfigError> {
+    /// Resolves the `atomic_scratch` capacity using the defaults on [`Self`].
+    /// Uses the same overflow and validation rules as [`Self::effective_scratch_words`].
+    fn effective_atomic_scratch_words(&self) -> Result<u32, ConfigError> {
         match self.atomic_scratch_words {
             Some(words) => Ok(words),
             None => Ok(self.total()?.max(MIN_DEFAULT_ATOMIC_SCRATCH_WORDS)),
@@ -274,28 +217,34 @@ impl WorkgroupConfig {
         Ok(constants)
     }
 
-    /// Returns the workgroup storage cost, in bytes, of the buffers selected by
-    /// `pools`. Each selected buffer contributes its array size rounded up to
-    /// 16 bytes, plus [`ARENA_METADATA_BYTES`] (32) bytes of allocator state.
-    /// The stack and pool ends share that array and state.
+    /// Returns the bytes of workgroup storage needed by `scratch`, including
+    /// its capacity rounded up to 16 bytes and [`ARENA_METADATA_BYTES`] bytes
+    /// used to track allocations.
     ///
-    /// Add the shader's other workgroup variables, each rounded up to 16 bytes,
-    /// before comparing with the device's `max_compute_workgroup_storage_size`.
+    /// To budget against the device's `max_compute_workgroup_storage_size`,
+    /// add this to [`Self::atomic_scratch_storage_bytes`] if both buffers are
+    /// used. Count only buffers retained in the linked shader, and add any
+    /// other workgroup variables, rounding each variable's size up to 16 bytes.
     ///
-    /// Returns [`ConfigError::Overflow`] if computing a selected buffer's default
-    /// capacity overflows a `u32`. This does not validate device limits.
-    pub fn scratch_storage_bytes(&self, pools: Pools) -> Result<u64, ConfigError> {
-        let mut bytes = 0;
-        if pools.ordinary {
-            bytes +=
-                round_up_16(u64::from(self.effective_scratch_words()?) * 4) + ARENA_METADATA_BYTES;
-        }
-        if pools.atomic {
-            bytes += round_up_16(u64::from(self.effective_atomic_scratch_words()?) * 4)
-                + ARENA_METADATA_BYTES;
-        }
-        Ok(bytes)
+    /// Both storage methods return [`ConfigError::Overflow`] if calculating a
+    /// default capacity overflows a `u32`. They do not validate the configuration
+    /// or check device limits.
+    pub fn scratch_storage_bytes(&self) -> Result<u64, ConfigError> {
+        Ok(buffer_storage_bytes(self.effective_scratch_words()?))
     }
+
+    /// Returns the bytes of workgroup storage needed by `atomic_scratch`.
+    /// See [`Self::scratch_storage_bytes`] for what is counted, how to budget
+    /// storage, and when these methods return an error.
+    pub fn atomic_scratch_storage_bytes(&self) -> Result<u64, ConfigError> {
+        Ok(buffer_storage_bytes(self.effective_atomic_scratch_words()?))
+    }
+}
+
+/// Converts a capacity in four-byte words to a storage budget in bytes:
+/// the array rounded up to 16 bytes, plus the state used to track allocations.
+fn buffer_storage_bytes(words: u32) -> u64 {
+    round_up_16(u64::from(words) * 4) + ARENA_METADATA_BYTES
 }
 
 /// Parses one of this package's module paths, which are fixed and always valid.
@@ -330,7 +279,7 @@ mod tests {
     }
 
     #[test]
-    fn requirements_match_shader_helpers() {
+    fn validate_rejects_empty_workgroups() {
         assert_eq!(
             WorkgroupConfig::linear(0).validate(),
             Err(ConfigError::EmptyWorkgroup)
@@ -340,29 +289,9 @@ mod tests {
             Err(ConfigError::EmptyWorkgroup)
         );
         assert_eq!(WorkgroupConfig::linear(1).validate(), Ok(()));
-
         assert_eq!(
-            WorkgroupConfig::linear(64).require_dimensional(),
-            Err(ConfigError::NotDimensional)
-        );
-        assert_eq!(WorkgroupConfig::dims(8, 8, 1).require_dimensional(), Ok(()));
-        assert_eq!(
-            WorkgroupConfig::dims(0, 8, 1).require_dimensional(),
-            Err(ConfigError::EmptyWorkgroup)
-        );
-
-        assert_eq!(WorkgroupConfig::linear(64).require_power_of_two(), Ok(()));
-        assert_eq!(
-            WorkgroupConfig::dims(16, 8, 1).require_power_of_two(),
-            Ok(())
-        );
-        assert_eq!(
-            WorkgroupConfig::linear(96).require_power_of_two(),
-            Err(ConfigError::NotPowerOfTwo(96))
-        );
-        assert_eq!(
-            WorkgroupConfig::dims(3, 1, 1).require_power_of_two(),
-            Err(ConfigError::NotPowerOfTwo(3))
+            WorkgroupConfig::dims(65536, 65536, 1).validate(),
+            Err(ConfigError::Overflow)
         );
     }
 
@@ -422,22 +351,16 @@ mod tests {
     #[test]
     fn storage_counts_arrays_and_metadata() {
         let config = WorkgroupConfig::linear(128);
-        let none = Pools::default();
-        let ordinary = Pools {
-            ordinary: true,
-            atomic: false,
-        };
-        let both = Pools {
-            ordinary: true,
-            atomic: true,
-        };
-        assert_eq!(config.scratch_storage_bytes(none), Ok(0));
-        // Ordinary buffer: 512 four-byte words + 32 bytes of state = 2080 bytes.
-        assert_eq!(config.scratch_storage_bytes(ordinary), Ok(2080));
-        // Both buffers: add 128 four-byte atomic words + 32 bytes of state = 2624 bytes.
-        assert_eq!(config.scratch_storage_bytes(both), Ok(2624));
-        // Round the 12-byte array up to 16, then add 32 bytes of state = 48 bytes.
-        let odd = WorkgroupConfig::linear(1).with_scratch_words(3);
-        assert_eq!(odd.scratch_storage_bytes(ordinary), Ok(48));
+        // Default scratch: 128 threads × 4 words × 4 bytes + 32 bytes of state.
+        assert_eq!(config.scratch_storage_bytes(), Ok(2080));
+        // Default atomic scratch: 128 threads × 1 word × 4 bytes + 32 bytes of state.
+        assert_eq!(config.atomic_scratch_storage_bytes(), Ok(544));
+        // For either buffer, 3 words take 12 bytes, rounded up to 16.
+        // Adding 32 bytes of allocation state gives 48 bytes.
+        let odd = WorkgroupConfig::linear(1)
+            .with_scratch_words(3)
+            .with_atomic_scratch_words(3);
+        assert_eq!(odd.scratch_storage_bytes(), Ok(48));
+        assert_eq!(odd.atomic_scratch_storage_bytes(), Ok(48));
     }
 }

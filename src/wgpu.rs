@@ -1,132 +1,10 @@
-//! Host helpers for wgpu: limits checks, exhaustion-report readback and
-//! subgroup setup. Requires the `wgpu` feature.
+//! Read GPU reports of failed allocations so your application can retry with
+//! more scratch memory. Enable the `wgpu` Cargo feature to use this module.
+//!
+//! [`ExhaustionReports`] manages the buffers used to collect these reports and
+//! read them back to the CPU.
 
-use crate::config::{ConfigError, WorkgroupConfig};
 use std::{fmt, sync::mpsc};
-
-/// Why a configuration does not fit a device.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LimitError {
-    /// The configuration itself is invalid.
-    Config(ConfigError),
-    /// One workgroup dimension exceeds the device's per-dimension limit.
-    Dimension {
-        /// `0` for X, `1` for Y, `2` for Z.
-        axis: usize,
-        /// The requested size along that axis.
-        size: u32,
-        /// The device's limit for that axis.
-        max: u32,
-    },
-    /// The total invocations exceed `max_compute_invocations_per_workgroup`.
-    Invocations {
-        /// The requested total.
-        total: u32,
-        /// The device's limit.
-        max: u32,
-    },
-    /// The workgroup storage exceeds `max_compute_workgroup_storage_size`.
-    Storage {
-        /// The bytes the caller said the shader needs.
-        bytes: u64,
-        /// The device's limit.
-        max: u32,
-    },
-}
-
-impl fmt::Display for LimitError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Config(error) => error.fmt(f),
-            Self::Dimension { axis, size, max } => {
-                let name = ["X", "Y", "Z"][*axis];
-                write!(
-                    f,
-                    "workgroup size {size} along {name} exceeds the device limit {max}"
-                )
-            }
-            Self::Invocations { total, max } => {
-                write!(
-                    f,
-                    "{total} invocations per workgroup exceed the device limit {max}"
-                )
-            }
-            Self::Storage { bytes, max } => {
-                write!(
-                    f,
-                    "{bytes} bytes of workgroup storage exceed the device limit {max}"
-                )
-            }
-        }
-    }
-}
-
-impl std::error::Error for LimitError {}
-
-impl From<ConfigError> for LimitError {
-    fn from(error: ConfigError) -> Self {
-        Self::Config(error)
-    }
-}
-
-/// Checks that `config` and `storage_bytes` of workgroup storage fit `limits`:
-/// each dimension, the invocations per workgroup, and the storage size.
-///
-/// `storage_bytes` is the shader's total workgroup storage: start from
-/// [`WorkgroupConfig::scratch_storage_bytes`] and add the shader's other
-/// workgroup variables, each rounded up to 16 bytes. Pass the limits of the
-/// device you will create the pipeline on, which may be lower than its
-/// adapter's.
-pub fn check_limits(
-    config: &WorkgroupConfig,
-    storage_bytes: u64,
-    limits: &::wgpu::Limits,
-) -> Result<(), LimitError> {
-    config.validate()?;
-
-    // Each dimension, then the total.
-    let maxima = [
-        limits.max_compute_workgroup_size_x,
-        limits.max_compute_workgroup_size_y,
-        limits.max_compute_workgroup_size_z,
-    ];
-    for (axis, (size, max)) in config.dimensions().into_iter().zip(maxima).enumerate() {
-        if size > max {
-            return Err(LimitError::Dimension { axis, size, max });
-        }
-    }
-    let total = config.total()?;
-    if total > limits.max_compute_invocations_per_workgroup {
-        return Err(LimitError::Invocations {
-            total,
-            max: limits.max_compute_invocations_per_workgroup,
-        });
-    }
-
-    // Workgroup storage.
-    if storage_bytes > u64::from(limits.max_compute_workgroup_storage_size) {
-        return Err(LimitError::Storage {
-            bytes: storage_bytes,
-            max: limits.max_compute_workgroup_storage_size,
-        });
-    }
-    Ok(())
-}
-
-/// Returns whether `adapter` supports the subgroup operations that the
-/// `subgroups` WESL feature uses.
-pub fn subgroups_supported(adapter: &::wgpu::Adapter) -> bool {
-    adapter.features().contains(::wgpu::Features::SUBGROUP)
-}
-
-/// The device features to request for shaders linked with the `subgroups` WESL
-/// feature set to `subgroups`: `SUBGROUP` when it is on, none otherwise.
-pub fn required_features(subgroups: bool) -> ::wgpu::Features {
-    match subgroups {
-        true => ::wgpu::Features::SUBGROUP,
-        false => ::wgpu::Features::empty(),
-    }
-}
 
 /// Why exhaustion reports could not be read back.
 #[derive(Debug)]
@@ -154,27 +32,35 @@ impl fmt::Display for ReadError {
 
 impl std::error::Error for ReadError {}
 
-/// Storage and readback buffers for allocation-failure reports from the GPU.
+/// Collects allocation-failure reports from the GPU and reads them back to the CPU.
 ///
 /// Bind [`Self::buffer`] as
-/// `var<storage, read_write> reports: array<atomic<u32>, N>`. Give each scratch
-/// buffer or independently sized custom arena its own slot. Workgroups using
-/// the same capacity and units can share a slot: `atomicMax` keeps the largest
-/// reported shortfall. The shader's `*_report_exhaustion` helpers require the
-/// `unrestricted_pointer_parameters` WESL feature.
+/// `var<storage, read_write> reports: array<atomic<u32>, N>`, where `N` is the
+/// number of slots passed to [`Self::new`]. Give each scratch buffer or custom
+/// arena (a region of memory managed by an allocator) its own slot. Workgroups
+/// using the same capacity and units can share a slot; it keeps the largest
+/// reported shortfall, rather than adding the reports together. The shader's
+/// `*_report_exhaustion` helpers require the `unrestricted_pointer_parameters`
+/// WESL feature.
 ///
 /// For each attempt:
 ///
 /// 1. Call [`Self::clear`] before the compute pass, on the same encoder.
-/// 2. Have every workgroup report, including on allocation-failure paths.
+/// 2. Have every workgroup report, including when an allocation fails.
 /// 3. Call [`Self::copy_to_readback`] after the pass ends.
 /// 4. Submit the commands, then call [`Self::read`] with that submission.
 ///
-/// A zero slot means no nonzero allocation failure was reported. A nonzero
-/// slot gives the shortfall in words for scratch buffers, or elements for a
-/// custom arena. Discard results that depend on failed allocations and use
-/// [`crate::exhaustion::next_capacity`] to choose a capacity for retrying.
-/// Increasing capacity alone may not resolve pool fragmentation or block limits.
+/// Each returned value is the largest reported shortfall: how many more
+/// four-byte words a scratch buffer needed, or how many more elements a custom
+/// arena needed. Zero means no failed nonzero request was reported; it does not
+/// account for allocations the shader skipped or chose not to report.
+///
+/// Discard results that depend on failed allocations. For a retry, increase each
+/// affected capacity by at least its reported shortfall, staying within device
+/// limits. For example, a capacity of 7 words and a shortfall of 3 suggests at
+/// least 10 words. Another retry may still be needed if failures caused the
+/// shader to skip later allocations. More capacity also may not help when free
+/// space is split into unusable pieces or the pool's block limit is reached.
 pub struct ExhaustionReports {
     reports: ::wgpu::Buffer,
     readback: ::wgpu::Buffer,
@@ -223,17 +109,36 @@ impl ExhaustionReports {
         encoder.copy_buffer_to_buffer(&self.reports, 0, &self.readback, 0, None);
     }
 
-    /// Waits for `submission`, the value `Queue::submit` returned for the
-    /// commands containing [`Self::copy_to_readback`], then returns one
-    /// shortfall per slot. `None` waits for the most recent submission.
+    /// Waits for the GPU and returns the reports in slot order.
     ///
-    /// Blocks the calling thread. Not for use on the web, where `poll` cannot wait.
+    /// Pass the value returned by `Queue::submit` for the commands containing
+    /// [`Self::copy_to_readback`]. `None` waits for the most recent submission.
+    /// This blocks the calling thread and is not supported on the web, where
+    /// device polling cannot wait for completion.
+    ///
+    /// The readback buffer is released for reuse on both success and error.
     pub fn read(
         &self,
         device: &::wgpu::Device,
         submission: Option<::wgpu::SubmissionIndex>,
     ) -> Result<Vec<u32>, ReadError> {
-        // Map the readback buffer and wait for the submission.
+        // Always unmap after the read attempt, including on error, so the
+        // buffer is available for the next GPU copy.
+        let words = self.map_and_decode(device, submission);
+        self.readback.unmap();
+        words
+    }
+
+    /// Makes the readback bytes accessible to the CPU, waits for the submitted
+    /// work, and decodes the report slots. The caller must unmap afterward,
+    /// including when an error leaves a mapping pending.
+    fn map_and_decode(
+        &self,
+        device: &::wgpu::Device,
+        submission: Option<::wgpu::SubmissionIndex>,
+    ) -> Result<Vec<u32>, ReadError> {
+        // Request CPU access, then drive GPU completion and the map callback
+        // before accessing the buffer's bytes.
         let (send, receive) = mpsc::channel();
         self.readback
             .map_async(::wgpu::MapMode::Read, .., move |result| {
@@ -250,74 +155,16 @@ impl ExhaustionReports {
             .map_err(|_| ReadError::Cancelled)?
             .map_err(ReadError::Map)?;
 
-        // Decode the little-endian words, then unmap for the next attempt.
-        let words = {
-            let bytes = self
-                .readback
-                .get_mapped_range(..)
-                .map_err(ReadError::View)?;
-            bytes
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|word| u32::from_le_bytes(*word))
-                .collect()
-        };
-        self.readback.unmap();
-        Ok(words)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn limits_reject_each_overrun() {
-        let limits = ::wgpu::Limits::default();
-        assert_eq!(
-            check_limits(&WorkgroupConfig::linear(256), 2064, &limits),
-            Ok(())
-        );
-        assert_eq!(
-            check_limits(&WorkgroupConfig::linear(512), 0, &limits),
-            Err(LimitError::Dimension {
-                axis: 0,
-                size: 512,
-                max: 256
-            })
-        );
-        assert_eq!(
-            check_limits(&WorkgroupConfig::dims(1, 1, 128), 0, &limits),
-            Err(LimitError::Dimension {
-                axis: 2,
-                size: 128,
-                max: 64
-            })
-        );
-        assert_eq!(
-            check_limits(&WorkgroupConfig::dims(16, 32, 1), 0, &limits),
-            Err(LimitError::Invocations {
-                total: 512,
-                max: 256
-            })
-        );
-        assert_eq!(
-            check_limits(&WorkgroupConfig::linear(64), 16385, &limits),
-            Err(LimitError::Storage {
-                bytes: 16385,
-                max: 16384
-            })
-        );
-        assert_eq!(
-            check_limits(&WorkgroupConfig::linear(0), 0, &limits),
-            Err(LimitError::Config(ConfigError::EmptyWorkgroup))
-        );
-    }
-
-    #[test]
-    fn subgroup_features_follow_flag() {
-        assert_eq!(required_features(true), ::wgpu::Features::SUBGROUP);
-        assert_eq!(required_features(false), ::wgpu::Features::empty());
+        // Each report slot is one little-endian u32.
+        let bytes = self
+            .readback
+            .get_mapped_range(..)
+            .map_err(ReadError::View)?;
+        Ok(bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|word| u32::from_le_bytes(*word))
+            .collect())
     }
 }

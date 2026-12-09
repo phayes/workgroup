@@ -14,7 +14,7 @@ publish = false
 
 [features]
 default = []
-## Host helpers for wgpu: limits checks, exhaustion-report buffers and subgroup setup.
+## Read GPU reports of failed scratch allocations from a wgpu application.
 wgpu = ["dep:wgpu"]
 
 [dependencies]

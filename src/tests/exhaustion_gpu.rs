@@ -1,14 +1,13 @@
-//! Runs a shader that exhausts both scratch pools, reads the reports back with
-//! `ExhaustionReports`, and retries with capacities from `next_capacity`.
-//! Needs a GPU adapter.
+//! Tests allocation-failure reporting on a GPU: run out of scratch memory,
+//! read the shortfalls with `ExhaustionReports`, then increase capacities and
+//! retry. Running this test requires a GPU adapter.
 
 use std::path::Path;
 use wesl::mangler::EscapeMangler;
 use crate::{
     POINTERS_FEATURE,
-    config::{Pools, WorkgroupConfig},
-    exhaustion::next_capacity,
-    wgpu::{ExhaustionReports, check_limits},
+    config::WorkgroupConfig,
+    wgpu::ExhaustionReports,
 };
 
 const WORKGROUP_SIZE: u32 = 8;
@@ -35,13 +34,6 @@ fn attempt(
     reports: &ExhaustionReports,
     config: WorkgroupConfig,
 ) -> Vec<u32> {
-    let storage = config
-        .scratch_storage_bytes(Pools {
-            ordinary: true,
-            atomic: true,
-        })
-        .unwrap();
-    check_limits(&config, storage, &device.limits()).unwrap();
     let constants = config.pipeline_constants(&EscapeMangler).unwrap();
     let constants: Vec<_> = constants
         .iter()
@@ -98,22 +90,22 @@ fn reports_largest_shortfall_and_retry_succeeds() {
         let wgsl = link();
         let reports = ExhaustionReports::new(&device, 2);
 
-        // Ordinary requests 8, 10, 12, 14 against 7 words: largest shortfall 7.
-        // Atomic requests 3, 4, 5, 6 against 3 words: largest shortfall 3; the
-        // first workgroup fits and must not clear the others' reports.
+        // Four workgroups request 8, 10, 12, and 14 scratch words from buffers
+        // holding 7 words each, so the largest shortfall is 7 words.
+        // Their atomic requests are 3, 4, 5, and 6 words with capacity 3, giving
+        // a largest shortfall of 3. The first workgroup's successful allocation
+        // must not erase failures reported by the others.
         let first = WorkgroupConfig::linear(WORKGROUP_SIZE)
             .with_scratch_words(7)
             .with_atomic_scratch_words(3);
-        assert_eq!(attempt(&device, &queue, &wgsl, &reports, first), [7, 3]);
+        let shortfalls = attempt(&device, &queue, &wgsl, &reports, first);
+        assert_eq!(shortfalls, [7, 3]);
 
-        // Retrying with each pool grown by its shortfall fits every request,
-        // and clearing the same buffer resets both slots.
-        let ordinary = next_capacity(7, 7, 1024).unwrap();
-        let atomic = next_capacity(3, 3, 1024).unwrap();
-        assert_eq!((ordinary, atomic), (14, 6));
+        // Capacities of 14 and 6 words fit every request in this shader.
+        // The next attempt clears the previous reports, so both slots stay zero.
         let retry = WorkgroupConfig::linear(WORKGROUP_SIZE)
-            .with_scratch_words(ordinary)
-            .with_atomic_scratch_words(atomic);
+            .with_scratch_words(7 + shortfalls[0])
+            .with_atomic_scratch_words(3 + shortfalls[1]);
         assert_eq!(attempt(&device, &queue, &wgsl, &reports, retry), [0, 0]);
     });
 }

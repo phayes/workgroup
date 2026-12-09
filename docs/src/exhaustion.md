@@ -127,26 +127,20 @@ If every report is zero, no `*_acquire` request failed; failed
 nonzero, discard the attempt's output. Add each shortfall to its buffer's
 capacity and check the result against the available workgroup storage.
 
-For the 512-word example above:
+For the 512-word example above, the 64-word shortfall calls for 576 words.
+Update the configuration, check that its storage still fits the device, and
+create a new pipeline:
 
 ```rust
-use workgroup::exhaustion::next_capacity;
-
-let words = next_capacity(512, 64, 4096)?;
-assert_eq!(words, 576);
-```
-
-The third argument is a capacity limit **in words**. Calculate it from the
-device's storage budget after accounting for other workgroup variables,
-allocator metadata, and alignment. `next_capacity` checks the resulting
-capacity against the limit you supply.
-
-Update the configuration, check device limits, and create a new pipeline:
-
-```rust
+let words = 512 + missing[0];
 config = config.with_scratch_words(words);
-// Recalculate storage usage, create the pipeline with the new constants,
-// restore the attempt's input state, clear reports, and dispatch again.
+// Add the shader's other workgroup variables, each rounded up to 16 bytes.
+let storage = config.scratch_storage_bytes()?;
+if storage > u64::from(device.limits().max_compute_workgroup_storage_size) {
+    return Err("scratch no longer fits the device's workgroup storage".into());
+}
+// Create the pipeline with the new constants, restore the attempt's input
+// state, clear reports, and dispatch again.
 ```
 
 The reported shortfall is a lower bound. A failed attempt may skip later

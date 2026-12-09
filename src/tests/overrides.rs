@@ -13,7 +13,7 @@ use wesl::{
 };
 use crate::{
     POINTERS_FEATURE, SUBGROUPS_FEATURE,
-    config::{Pools, WorkgroupConfig},
+    config::WorkgroupConfig,
 };
 
 /// Serves one in-memory module, `main`.
@@ -176,19 +176,17 @@ fn dimensional_sizes_derive_total() {
     assert!(specialize_raw(source, &[], &[]).is_err());
 }
 
-// The host checks agree with the shader's: each configuration the shader
-// rejects, the host rejects too, and each one it accepts, the host accepts.
+// Shader checks reject a single-size configuration when separate dimensions
+// are required, and reject thread counts that must be powers of two but are not.
 #[test]
-fn host_requirements_match_shader_requirements() {
+fn shader_requirements_reject_unsupported_sizes() {
     let dimensional = scalar("require_dimensional_config();");
     assert!(specialize(&dimensional, WorkgroupConfig::linear(64)).is_err());
-    assert!(WorkgroupConfig::linear(64).require_dimensional().is_err());
 
     let power_of_two = scalar("require_power_of_two_workgroup();");
     for (size, valid) in [(64, true), (1, true), (7, false), (96, false)] {
         let config = WorkgroupConfig::linear(size);
         assert_eq!(specialize(&power_of_two, config).is_ok(), valid, "{size}");
-        assert_eq!(config.require_power_of_two().is_ok(), valid, "{size}");
     }
 }
 
@@ -331,8 +329,8 @@ fn scratch_pool_sizes_are_independent_and_measured_in_words() {
     );
 }
 
-// `scratch_storage_bytes` must equal what the linked shader actually declares
-// for both pools and their allocators, each rounded up to 16 bytes.
+// Adding both scratch storage estimates should match the linked shader's
+// memory use, including allocation state and 16-byte rounding per variable.
 #[test]
 fn storage_estimate_matches_linked_shader() {
     let source = "public import workgroup::context::WORKGROUP_SIZE;
@@ -358,10 +356,8 @@ fn storage_estimate_matches_linked_shader() {
             .iter()
             .map(|(_, bytes)| u64::from(bytes.div_ceil(16) * 16))
             .sum();
-        let pools = Pools {
-            ordinary: true,
-            atomic: true,
-        };
-        assert_eq!(config.scratch_storage_bytes(pools), Ok(linked));
+        let estimate = config.scratch_storage_bytes().unwrap()
+            + config.atomic_scratch_storage_bytes().unwrap();
+        assert_eq!(estimate, linked);
     }
 }

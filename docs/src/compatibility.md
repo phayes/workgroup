@@ -31,9 +31,9 @@ options.features.set(workgroup::SUBGROUPS_FEATURE, true);
 ```
 
 This selects shader code at link time. Hardware support and device features
-need separate setup. Before requesting a wgpu device, check
-`workgroup::wgpu::subgroups_supported(&adapter)` and include
-`workgroup::wgpu::required_features(true)` in its requested features.
+need separate setup. Before requesting a wgpu device, check that
+`adapter.features()` contains `wgpu::Features::SUBGROUP` and include that
+feature in the device's requested features.
 
 For browser WebGPU, check the adapter's `"subgroups"` feature and
 `navigator.gpu.wgslLanguageFeatures.has("subgroup_id")`. Request `"subgroups"`

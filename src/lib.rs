@@ -13,16 +13,14 @@
 //!
 //! In your Rust application:
 //!
-//! - [`config`] validates workgroup and scratch memory sizes and prepares the
-//!   constants used to configure the shader.
-//! - [`exhaustion`] helps choose a larger capacity when a shader reports that
-//!   it ran out of scratch memory.
-//! - `wgpu`, available with the `wgpu` feature, checks GPU limits, reads scratch
-//!   memory exhaustion reports, and configures subgroup support so smaller
-//!   groups of GPU threads can cooperate.
+//! - [`config`] sets workgroup size and scratch memory capacity, checks the
+//!   workgroup total, and prepares constants for pipeline creation. It also
+//!   estimates how much workgroup storage the scratch buffers need.
+//! - `wgpu`, available with the `wgpu` feature, reads GPU reports of failed
+//!   scratch allocations to help your application choose a larger capacity
+//!   and retry.
 
 pub mod config;
-pub mod exhaustion;
 #[cfg(test)]
 mod tests;
 #[cfg(feature = "wgpu")]

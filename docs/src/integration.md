@@ -160,16 +160,10 @@ reach the call. Putting a call inside a runtime branch does not make its
 requirement conditional. Checks in unused functions have no effect. Repeated
 and nested calls are safe; valid checks have no observable runtime effect.
 
-A failed check produces a division-by-zero pipeline error. To get a readable
-error earlier, call the matching Rust configuration method:
-
-```rust
-let config = WorkgroupConfig::linear(96);
-config.require_power_of_two()?; // Reports that 96 is not a power of two.
-```
-
-`validate()` checks for a positive total and overflow;
-`require_dimensional()` and `require_power_of_two()` add their respective
-requirements. Call the checks your shader needs explicitly on the host.
-Device size and storage limits are separate;
-[the Rust helpers](host-api.md#device-limits) can check those too.
+A failed check produces a division-by-zero pipeline error. On the host,
+`WorkgroupConfig::validate()` reports a zero or overflowing total with a
+readable error before pipeline creation. Check a library's other
+requirements, such as a power-of-two total, in your application if you want
+an earlier error. Device size and storage limits are separate and are
+enforced at pipeline creation; see
+[workgroup storage](host-api.md#workgroup-storage) for budgeting scratch.

@@ -57,7 +57,7 @@ options.dependencies.push(&workgroup::workgroup::PACKAGE);
 ```
 
 The crate also provides configuration and validation helpers. Its optional
-`wgpu` feature adds device-limit checks and exhaustion-report readback using
+`wgpu` feature adds exhaustion-report readback using
 the wgpu/Naga revision pinned in [Cargo.toml](Cargo.toml). See the
 [Rust helper reference](https://phayes.github.io/workgroup/host-api.html) and [toolchain support](https://phayes.github.io/workgroup/compatibility.html).
 
