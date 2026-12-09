@@ -1,13 +1,11 @@
 
 `workgroup` is an experimental [WESL](https://wesl-lang.dev) package for compute
 shaders that share workgroup configuration and temporary memory across
-libraries. The application chooses the workgroup size and scratch capacities;
-every shader dependency uses the same values.
+libraries. It has the following goals:
 
-A reduction and a sort can borrow the same scratch buffer in sequence, each
-releasing its region before the next starts. Nested operations can hold
-separate regions at the same time. Collective algorithms live in libraries
-such as [Nibe](https://github.com/phayes/nibe).
+1. A single place for host applications to declare workgroup geometry (workgroup-size, subgroups etc), where all downstream WESL package can reference the same shared value.
+
+2. Cooperative management of workgroup scratch memory, where all downstream WESL packages can cooperatively aquire and release workgroup memory. This relieves memory pressure for large complex kernels and enables better occupancy. 
 
 The API is experimental and the package is not published yet.
 
