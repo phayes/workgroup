@@ -10,21 +10,10 @@ It has the following goals:
 
 2. Cooperative management of workgroup memory, where all downstream WESL packages can cooperatively aquire and release workgroup memory. This relieves memory pressure for large complex kernels and enables better occupancy. 
 
-## Your first shader
-
-Start with [Host Example: Rust](rust-applications.md) for a complete example that
-writes 1,000 values on the GPU and reads them back. The
-[Host Example: JavaScript](js-ts-applications.md) chapter shows the equivalent
-browser application and explains a known linker compatibility blocker.
-
 ## How the pieces fit together
 
 The host application decides how much work to run on the GPU. It provides the
 shader’s entry-point function, sets the workgroup size, and launches the work.
-
-For example, a workgroup size of 128 means that 128 *invocations* each run the
-entry-point function. Together, they form one *workgroup*. They can exchange
-values through shared memory and use barriers to wait for one another.
 
 `workgroup` helps the shader and its libraries agree on the workgroup size and
 share temporary memory:
@@ -42,15 +31,19 @@ scratch memory and releases it when finished. The second can then reuse that
 space. This lets both libraries work within one shared memory budget.
 
 For this to work, the host application and its shader libraries must all use
-the same instance of the `workgroup` package. The getting-started examples show
-how to register it with the WESL linker.
+the same instance of the `workgroup` package. The [Rust](rust-applications.md)
+and [JavaScript](js-ts-applications.md) host examples show how to register it
+with the WESL linker.
 
-## Beyond the first example
+## Where to go next
 
 [Workgroup size and context](integration.md) explains pipeline configuration
 and passing builtin inputs to functions. [Shared scratch memory](scratch-memory.md)
 walks through exchanging values between invocations, followed by
 [allocation failures and retries](exhaustion.md).
+
+For complete applications, see the [Rust](rust-applications.md) and
+[JavaScript](js-ts-applications.md) host examples.
 
 If you are building a library for other shaders,
 [writing library functions](scratch-memory.md#writing-library-functions)

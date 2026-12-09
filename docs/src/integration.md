@@ -98,7 +98,8 @@ set the package's internal `valid_*` overrides: doing so bypasses its checks.
 
 ## Builtin inputs in library functions
 
-Use `WorkgroupContext` as an entry-point parameter, as in the first example.
+Use `WorkgroupContext` as an entry-point parameter, as in the
+[one-dimensional example](#one-dimensional-workgroups) above.
 The GPU fills in `ctx.index` from `local_invocation_index`. Pass `ctx`
 unchanged to functions that use it:
 

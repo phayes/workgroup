@@ -2,11 +2,6 @@
 
 [Introduction](introduction.md)
 
-# Host Examples
-
-- [Host Example: Rust](rust-applications.md)
-- [Host Example: JavaScript](js-ts-applications.md)
-
 # Using workgroup
 
 - [Workgroup size and context](integration.md)
@@ -14,6 +9,11 @@
 - [Allocation failures and retries](exhaustion.md)
 - [Toolchain support](compatibility.md)
 - [Troubleshooting](known_issues.md)
+
+# Host Examples
+
+- [Host Example: Rust](rust-applications.md)
+- [Host Example: JavaScript](js-ts-applications.md)
 
 # Reference
 
