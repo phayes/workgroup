@@ -14,7 +14,8 @@ The API is experimental and the package is not published yet.
 
 ## Getting started
 
-The [book](docs/introduction.md) includes:
+Read the [workgroup book](https://phayes.github.io/workgroup/) online. Its
+source lives in [docs/](docs/introduction.md), and it includes:
 
 - [Rust and wgpu](docs/rust-applications.md): a complete application that
   links a shader, writes 1,000 values, and reads them back.
@@ -76,3 +77,6 @@ mdbook build
 ```
 
 Open `target/book/index.html`, or use `mdbook serve` for a local preview.
+
+Pushing a release tag such as `v1.2.3` publishes the book to
+<https://phayes.github.io/workgroup/>.
