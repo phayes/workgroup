@@ -65,22 +65,6 @@ The crate also provides configuration and validation helpers. Its optional
 the wgpu/Naga revision pinned in [Cargo.toml](Cargo.toml). See the
 [Rust helper reference](docs/host-api.md) and [toolchain support](docs/compatibility.md).
 
-## Building the book
-
-Reference pages come from comments in the shader sources. After editing them,
-regenerate the reference and build the book:
-
-```sh
-rust-script scripts/build_docs.rs
-mdbook build
-```
-
-Open `target/book/index.html`, or use `mdbook serve` for a local preview.
-
-Pushing a release tag such as `v1.2.3` publishes the book to
-<https://phayes.github.io/workgroup/>.
-
-
 ## AI Usage Policy
 AI use is allowed for the following:
 
