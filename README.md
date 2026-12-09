@@ -1,4 +1,3 @@
-# workgroup
 
 `workgroup` is an experimental [WESL](https://wesl-lang.dev) package for compute
 shaders that share workgroup configuration and temporary memory across
