@@ -80,3 +80,11 @@ Open `target/book/index.html`, or use `mdbook serve` for a local preview.
 
 Pushing a release tag such as `v1.2.3` publishes the book to
 <https://phayes.github.io/workgroup/>.
+
+
+## AI Usage Policy
+AI use is allowed for the following:
+
+ - Code exploration and understanding
+ - Generating tests
+ - Creating normal code / function blocks as long as the code is then reviewed by a human. 
