@@ -114,8 +114,8 @@ end** of a buffer, which grows up from word zero. Stack regions must be
 released in reverse order, so they suit temporary work inside one operation.
 
 When a region must stay live while other regions come and go, for example a
-collection kept across several algorithm steps, take it from the **pool end**
-instead. `scratch_pool_acquire` and `atomic_scratch_pool_acquire` claim space
+collection kept across several algorithm steps, take it from the **pool end**.
+`scratch_pool_acquire` and `atomic_scratch_pool_acquire` claim space
 that grows down from the buffer's last word, and the matching
 `scratch_pool_release` and `atomic_scratch_pool_release` can release it in any
 order. Pass the release the allocation that acquire returned. A pool
@@ -124,8 +124,8 @@ requests round up to whole blocks; you may use all of it.
 
 ![Stack and pool growing toward each other in a shared buffer](assets/workgroup-arena.svg)
 
-The two ends share each buffer's free space; neither has a fixed share. The
-pool hands out whole blocks of `SCRATCH_POOL_BLOCK_WORDS` or
+The two ends dynamically share each buffer's free space. The pool hands out
+whole blocks of `SCRATCH_POOL_BLOCK_WORDS` or
 `ATOMIC_SCRATCH_POOL_BLOCK_WORDS` words, and holds at most 64 blocks. The
 default block size is the buffer's capacity divided by 64, rounded up, so the
 pool can reach nearly all of the buffer. Only whole blocks fit, so leftover
@@ -164,7 +164,7 @@ collectives, read it with `workgroupUniformLoad` so WGSL's uniformity analysis
 can establish that every invocation receives the same value. Allocations
 and `*_max_missing` results are already workgroup-uniform.
 
-Acquiring memory does not initialize its contents. Add a barrier between
+Initialize acquired memory before reading it. Add a barrier between
 writes and reads by different invocations, and between the last reads of one
 phase and writes that reuse the same words. Each acquire and release performs
 two workgroup barriers. Synchronization between phases within an

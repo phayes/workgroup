@@ -32,49 +32,59 @@ impl fmt::Display for ReadError {
 
 impl std::error::Error for ReadError {}
 
-/// Collects allocation-failure reports from the GPU and reads them back to the CPU.
+/// Reports how much extra memory GPU allocations needed when they failed.
 ///
-/// Bind [`Self::buffer`] as
-/// `var<storage, read_write> reports: array<atomic<u32>, N>`, where `N` is the
-/// number of slots passed to [`Self::new`]. Give each scratch buffer or custom
-/// arena (a region of memory managed by an allocator) its own slot. Workgroups
-/// using the same capacity and units can share a slot; it keeps the largest
-/// reported shortfall, rather than adding the reports together. The shader's
-/// `*_report_exhaustion` helpers require the `unrestricted_pointer_parameters`
-/// WESL feature.
+/// `N` is the number of report slots, chosen at compile time. Calling
+/// [`Self::new`] with `N = 0` is a compile error.
+///
+/// Each slot tracks a scratch buffer or custom arena (a region of memory
+/// managed by an allocator). Bind [`Self::buffer`] in your shader as
+/// `var<storage, read_write> reports: array<atomic<u32>, N>`, with the same
+/// slot count. Workgroups can share a slot if their buffers have the same
+/// capacity and measure allocations in the same units. Enable the WESL feature
+/// `unrestricted_pointer_parameters` to use the shader's
+/// `*_report_exhaustion` helpers.
 ///
 /// For each attempt:
 ///
 /// 1. Call [`Self::clear`] before the compute pass, on the same encoder.
-/// 2. Have every workgroup report, including when an allocation fails.
+/// 2. Run the compute pass and have every workgroup report, even if an allocation fails.
 /// 3. Call [`Self::copy_to_readback`] after the pass ends.
 /// 4. Submit the commands, then call [`Self::read`] with that submission.
 ///
-/// Each returned value is the largest reported shortfall: how many more
-/// four-byte words a scratch buffer needed, or how many more elements a custom
-/// arena needed. Zero means no failed nonzero request was reported; it does not
-/// account for allocations the shader skipped or chose not to report.
+/// [`Self::read`] returns a `[u32; N]` array in the shader's slot order. You can
+/// assign a name to each slot's value by destructuring the array:
+///
+/// ```ignore
+/// let reports = ExhaustionReports::<2>::new(&device);
+/// // Clear the slots, run the compute pass, and copy the reports as described above.
+/// let submission = queue.submit([encoder.finish()]);
+/// let [scratch_missing, atomic_missing] = reports.read(&device, submission)?;
+/// ```
+///
+/// Each value is the largest shortfall reported to that slot.
+/// A shortfall is the number of extra four-byte words a scratch
+/// buffer needed, or extra elements a custom arena needed. Zero means no failed
+/// request for memory was reported. The values cover allocations the shader
+/// attempted and reported.
 ///
 /// Discard results that depend on failed allocations. For a retry, increase each
-/// affected capacity by at least its reported shortfall, staying within device
-/// limits. For example, a capacity of 7 words and a shortfall of 3 suggests at
-/// least 10 words. Another retry may still be needed if failures caused the
-/// shader to skip later allocations. More capacity also may not help when free
-/// space is split into unusable pieces or the pool's block limit is reached.
-pub struct ExhaustionReports {
+/// affected buffer or arena's capacity by at least its reported shortfall,
+/// staying within device limits. For example, a capacity of 7 words and a
+/// shortfall of 3 suggests at least 10 words. You may need to retry again if a
+/// failure caused the shader to skip later allocations. Adding memory may not
+/// help if free space is split into pieces too small for an allocation, or if
+/// the pool has reached its limit on the number of blocks.
+pub struct ExhaustionReports<const N: usize> {
     reports: ::wgpu::Buffer,
     readback: ::wgpu::Buffer,
 }
 
-impl ExhaustionReports {
-    /// Creates buffers for `slots` report slots.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `slots` is zero.
-    pub fn new(device: &::wgpu::Device, slots: u32) -> Self {
-        assert!(slots > 0, "exhaustion reports need at least one slot");
-        let size = u64::from(slots) * 4;
+impl<const N: usize> ExhaustionReports<N> {
+    /// Creates the buffers needed to collect and read back the reports on `device`.
+    pub fn new(device: &::wgpu::Device) -> Self {
+        const { assert!(N > 0, "exhaustion reports need at least one slot") };
+        let size = N as u64 * 4;
         let reports = device.create_buffer(&::wgpu::BufferDescriptor {
             label: Some("workgroup exhaustion reports"),
             size,
@@ -109,24 +119,21 @@ impl ExhaustionReports {
         encoder.copy_buffer_to_buffer(&self.reports, 0, &self.readback, 0, None);
     }
 
-    /// Waits for the GPU and returns the reports in slot order.
+    /// Waits for the GPU and reads the copied reports into an array.
     ///
     /// Pass the value returned by `Queue::submit` for the commands containing
-    /// [`Self::copy_to_readback`]. `None` waits for the most recent submission.
-    /// This blocks the calling thread and is not supported on the web, where
-    /// device polling cannot wait for completion.
-    ///
-    /// The readback buffer is released for reuse on both success and error.
+    /// [`Self::copy_to_readback`], or `None` to wait for the most recent
+    /// submission. This blocks the calling thread and requires a native target.
     pub fn read(
         &self,
         device: &::wgpu::Device,
         submission: Option<::wgpu::SubmissionIndex>,
-    ) -> Result<Vec<u32>, ReadError> {
+    ) -> Result<[u32; N], ReadError> {
         // Always unmap after the read attempt, including on error, so the
         // buffer is available for the next GPU copy.
-        let words = self.map_and_decode(device, submission);
+        let shortfalls = self.map_and_decode(device, submission);
         self.readback.unmap();
-        words
+        shortfalls
     }
 
     /// Makes the readback bytes accessible to the CPU, waits for the submitted
@@ -136,7 +143,7 @@ impl ExhaustionReports {
         &self,
         device: &::wgpu::Device,
         submission: Option<::wgpu::SubmissionIndex>,
-    ) -> Result<Vec<u32>, ReadError> {
+    ) -> Result<[u32; N], ReadError> {
         // Request CPU access, then drive GPU completion and the map callback
         // before accessing the buffer's bytes.
         let (send, receive) = mpsc::channel();
@@ -155,16 +162,13 @@ impl ExhaustionReports {
             .map_err(|_| ReadError::Cancelled)?
             .map_err(ReadError::Map)?;
 
-        // Each report slot is one little-endian u32.
+        // Decode the N slots in order, reading each group of four bytes as a
+        // little-endian u32.
         let bytes = self
             .readback
             .get_mapped_range(..)
             .map_err(ReadError::View)?;
-        Ok(bytes
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|word| u32::from_le_bytes(*word))
-            .collect())
+        let (slots, _) = bytes.as_chunks::<4>();
+        Ok(std::array::from_fn(|slot| u32::from_le_bytes(slots[slot])))
     }
 }

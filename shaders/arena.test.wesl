@@ -336,7 +336,7 @@ fn test_arena_pool_shortfall_counts_the_longest_free_run(ctx: WorkgroupContext) 
     let b = arena_pool_acquire(&arena, 4u, ctx);
     let c = arena_pool_acquire(&arena, 4u, ctx);
     let stack = arena_acquire(&arena, 4u, ctx);
-    // Blocks 0 and 2 are free but not adjacent; block 3 lies under the stack.
+    // Blocks 0 and 2 are separated free blocks; block 3 lies under the stack.
     arena_pool_release(&arena, a, ctx);
     arena_pool_release(&arena, c, ctx);
     let split = arena_pool_acquire(&arena, 8u, ctx);

@@ -26,7 +26,7 @@ use std::fmt;
 use wesl::{Mangler, syntax::ModulePath};
 
 /// Lower bound for the default `atomic_scratch` capacity, in four-byte words.
-/// This does not restrict capacities explicitly chosen by the caller.
+/// Callers can explicitly choose capacities below this bound.
 const MIN_DEFAULT_ATOMIC_SCRATCH_WORDS: u32 = 32;
 
 /// Allocator state per scratch buffer, in bytes (32).
@@ -104,7 +104,7 @@ impl WorkgroupConfig {
 
     /// Sets the `scratch` buffer's total capacity to `words` four-byte words.
     /// Both its stack and pool ends share this capacity. This replaces the default
-    /// of four words per invocation; it does not validate device limits.
+    /// of four words per invocation. Check device limits separately.
     pub fn with_scratch_words(mut self, words: u32) -> Self {
         self.scratch_words = Some(words);
         self
@@ -112,7 +112,7 @@ impl WorkgroupConfig {
 
     /// Sets the `atomic_scratch` buffer's total capacity to `words` four-byte words.
     /// Both its stack and pool ends share this capacity. This replaces the default
-    /// of `max(32, WORKGROUP_SIZE)` words; it does not validate device limits.
+    /// of `max(32, WORKGROUP_SIZE)` words. Check device limits separately.
     pub fn with_atomic_scratch_words(mut self, words: u32) -> Self {
         self.atomic_scratch_words = Some(words);
         self
@@ -151,7 +151,7 @@ impl WorkgroupConfig {
     /// or four times the workgroup's invocation count when no value is set.
     ///
     /// Returns [`ConfigError::Overflow`] if computing the default overflows a `u32`.
-    /// An explicit value is returned unchanged; this does not validate the configuration.
+    /// An explicit value is returned unchanged. Validate the configuration separately.
     fn effective_scratch_words(&self) -> Result<u32, ConfigError> {
         match self.scratch_words {
             Some(words) => Ok(words),
@@ -179,11 +179,11 @@ impl WorkgroupConfig {
     /// Scratch capacities are included only when explicitly set. Set them only
     /// for buffers the linked shader uses: linking removes unused overrides,
     /// and pipeline creation rejects constants with no matching override.
-    /// Pool block sizes are not included; the shader uses their defaults unless
-    /// you supply those overrides separately.
+    /// The shader uses default pool block sizes unless you supply those overrides
+    /// separately.
     ///
-    /// Returns an error if [`Self::validate`] fails. This does not check scratch
-    /// capacities or device limits.
+    /// Returns an error if [`Self::validate`] fails. Check scratch capacities and
+    /// device limits separately.
     pub fn pipeline_constants(
         &self,
         mangler: &impl Mangler,
@@ -227,8 +227,8 @@ impl WorkgroupConfig {
     /// other workgroup variables, rounding each variable's size up to 16 bytes.
     ///
     /// Both storage methods return [`ConfigError::Overflow`] if calculating a
-    /// default capacity overflows a `u32`. They do not validate the configuration
-    /// or check device limits.
+    /// default capacity overflows a `u32`. Validate the configuration and check
+    /// device limits separately.
     pub fn scratch_storage_bytes(&self) -> Result<u64, ConfigError> {
         Ok(buffer_storage_bytes(self.effective_scratch_words()?))
     }

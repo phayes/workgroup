@@ -82,9 +82,9 @@ Each call uses one workgroup barrier and at most one storage atomic operation.
 
 Several workgroups may share a report slot if they use the same buffer capacity.
 The slot then contains the largest shortfall across those workgroups. Keep
-slots separate for different buffers or capacities. Reporting does not clear a
-slot, publish other storage writes, or signal completion; read the buffer only
-after the GPU finishes.
+slots separate for different buffers or capacities. Reporting preserves each
+slot's accumulated value. Synchronize other storage writes separately, and
+read the buffer after GPU completion.
 
 ## Readback in Rust
 
@@ -95,7 +95,7 @@ bind groups, and dispatch from the Rust tutorial:
 ```rust
 use workgroup::wgpu::ExhaustionReports;
 
-let reports = ExhaustionReports::new(&device, 2);
+let reports = ExhaustionReports::<2>::new(&device);
 // Include reports.buffer().as_entire_binding() at the shader's report binding.
 
 let mut encoder = device.create_command_encoder(&Default::default());
@@ -108,13 +108,15 @@ reports.clear(&mut encoder);
 }
 reports.copy_to_readback(&mut encoder);
 let submission = queue.submit([encoder.finish()]);
-let missing = reports.read(&device, submission)?;
+let [scratch_missing, atomic_missing] = reports.read(&device, submission)?;
 ```
 
-The bind group must refer to this `reports.buffer()`. Use the number of slots
-expected by the shader: two in the preceding reporting fragment, or one for
-the exchange example. Clear before each attempt and copy after its dispatches.
-`read` waits for the submission and returns one `u32` per slot.
+The bind group must refer to this `reports.buffer()`. The slot count in
+`ExhaustionReports::<N>` must match the shader's array length: two in the
+preceding reporting fragment, or one for the exchange example. Clear before
+each attempt and copy after its dispatches. `read` waits for the submission
+and returns an array with one shortfall per slot, in the shader's slot order,
+so each can be given a name.
 
 In WebGPU, use a storage buffer with `COPY_DST` and `COPY_SRC` usages. Clear it
 with `encoder.clearBuffer`, copy it to a `MAP_READ | COPY_DST` buffer after the
@@ -132,7 +134,7 @@ Update the configuration, check that its storage still fits the device, and
 create a new pipeline:
 
 ```rust
-let words = 512 + missing[0];
+let words = 512 + scratch_missing;
 config = config.with_scratch_words(words);
 // Add the shader's other workgroup variables, each rounded up to 16 bytes.
 let storage = config.scratch_storage_bytes()?;
@@ -149,5 +151,5 @@ new capacity fits your budget; otherwise report failure or use an algorithm
 that needs less memory.
 
 Retries require restoring any application state the failed attempt changed.
-An exhaustion report does not roll back storage writes. A kernel that updates
-its input in place must preserve or recreate the original input before retrying.
+Storage writes persist after an exhaustion report. A kernel that updates its
+input in place must preserve or recreate the original input before retrying.

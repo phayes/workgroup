@@ -31,9 +31,9 @@ fn attempt(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     wgsl: &str,
-    reports: &ExhaustionReports,
+    reports: &ExhaustionReports<2>,
     config: WorkgroupConfig,
-) -> Vec<u32> {
+) -> [u32; 2] {
     let constants = config.pipeline_constants(&EscapeMangler).unwrap();
     let constants: Vec<_> = constants
         .iter()
@@ -88,7 +88,7 @@ fn reports_largest_shortfall_and_retry_succeeds() {
             .expect("this test needs a GPU adapter");
         let (device, queue) = adapter.request_device(&Default::default()).await.unwrap();
         let wgsl = link();
-        let reports = ExhaustionReports::new(&device, 2);
+        let reports = ExhaustionReports::<2>::new(&device);
 
         // Four workgroups request 8, 10, 12, and 14 scratch words from buffers
         // holding 7 words each, so the largest shortfall is 7 words.
@@ -98,14 +98,14 @@ fn reports_largest_shortfall_and_retry_succeeds() {
         let first = WorkgroupConfig::linear(WORKGROUP_SIZE)
             .with_scratch_words(7)
             .with_atomic_scratch_words(3);
-        let shortfalls = attempt(&device, &queue, &wgsl, &reports, first);
-        assert_eq!(shortfalls, [7, 3]);
+        let [scratch_missing, atomic_missing] = attempt(&device, &queue, &wgsl, &reports, first);
+        assert_eq!([scratch_missing, atomic_missing], [7, 3]);
 
         // Capacities of 14 and 6 words fit every request in this shader.
         // The next attempt clears the previous reports, so both slots stay zero.
         let retry = WorkgroupConfig::linear(WORKGROUP_SIZE)
-            .with_scratch_words(7 + shortfalls[0])
-            .with_atomic_scratch_words(3 + shortfalls[1]);
+            .with_scratch_words(7 + scratch_missing)
+            .with_atomic_scratch_words(3 + atomic_missing);
         assert_eq!(attempt(&device, &queue, &wgsl, &reports, retry), [0, 0]);
     });
 }

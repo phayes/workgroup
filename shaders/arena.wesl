@@ -1,7 +1,6 @@
 //! Allocation of reusable regions in a caller-owned workgroup array. Cooperating
-//! functions can share the array instead of each declaring separate storage.
-//! `workgroup::scratch` provides built-in arrays and arenas when caller-owned
-//! storage is not needed.
+//! functions share storage through the array.
+//! `workgroup::scratch` provides built-in arrays and arenas.
 //!
 //! An arena supports two allocation lifetimes in the same array:
 //!
@@ -17,10 +16,10 @@
 //! ### Backing storage and participation
 //!
 //! The caller owns an `Arena` and a separate backing array in workgroup memory.
-//! `arena_init` initializes the allocation state; it does not own or clear the
-//! array. Allocation, release and reporting require an initialized arena.
+//! `arena_init` initializes the allocation state and preserves the array contents.
+//! Allocation, release and reporting require an initialized arena.
 //!
-//! - Capacity, lengths and offsets are measured in array elements, not bytes.
+//! - Capacity, lengths and offsets are measured in array elements.
 //!   The array may hold `u32`, `atomic<u32>`, or another element type.
 //! - Each buffer has one arena. Its 32 bytes of metadata must be outside the
 //!   managed space; the backing array must contain at least `capacity` elements.
@@ -45,20 +44,18 @@
 //!
 //! ### Allocation lifetime
 //!
-//! Acquiring a region does not initialize its contents. Write each element
-//! before reading it, and use barriers when exchanging data between
-//! invocations.
+//! Initialize each acquired element before reading it, and use barriers when
+//! exchanging data between invocations.
 //!
 //! Once all invocations and any helpers have finished using the region, pass
 //! the returned `Allocation` to the matching release function exactly once. After release, no one may access the region through
 //! that allocation, a copy, or an offset into it: the space may be reused.
 //! Never release a failed allocation.
 //!
-//! Release synchronizes workgroup memory before reuse, but does not
-//! synchronize storage-buffer writes. The caller must follow the release
-//! order and access only live regions; these rules are not checked at
-//! runtime. An arena shares memory within one workgroup, not between
-//! workgroups or as separate allocations for each invocation.
+//! Release synchronizes workgroup memory before reuse. Synchronize storage-buffer
+//! writes separately. The caller is responsible for enforcing release order and
+//! restricting accesses to live regions. An arena shares each allocation among
+//! all invocations in one workgroup.
 //!
 //! ### Stack allocation
 //!
@@ -185,9 +182,9 @@
 //! before dispatch. Workgroups with the same capacity and element units may share
 //! a slot. The host can read the report after GPU completion.
 //!
-//! The report measures observed shortfalls, not allocations skipped after a
-//! failure. Adding that much capacity may still be insufficient: pool free space
-//! can be fragmented, and the 64-block limit still applies.
+//! The report measures observed shortfalls. A retry with that much extra capacity
+//! may fail on previously skipped allocations or fragmented pool free space.
+//! The 64-block limit also applies.
 //!
 import workgroup::context::{WorkgroupContext, require_workgroup_config};
 
@@ -199,9 +196,8 @@ import workgroup::context::{WorkgroupContext, require_workgroup_config};
 /// the region. Keep this value unchanged and pass it to the matching release
 /// function exactly once, after all accesses have finished.
 ///
-/// This value does not identify its arena or array. The caller must use it
-/// with the same storage it was acquired from; ownership and bounds are not
-/// checked.
+/// The caller must track the arena and array this value came from, use it with
+/// that same storage, and enforce ownership and bounds.
 public struct Allocation {
     /// Index of the first reserved element in the backing array.
     /// `ARENA_EXHAUSTED` if the request failed.
@@ -285,7 +281,8 @@ fn arena_pool_blocks_for(length: u32, block: u32) -> u32 {
 
 /// Initializes an empty arena with `capacity` backing-array elements.
 /// Set `block_words` to the pool block size in elements, or `0u` to disable the
-/// pool. Capacity may be zero. Clears the exhaustion record, not the array.
+/// pool. Capacity may be zero. Clears the exhaustion record and preserves the
+/// array contents.
 ///
 /// Workgroup collective; compute stage only. Every invocation passes the same
 /// arena, capacity and block size in uniform control flow, with the entry point's
@@ -376,9 +373,8 @@ public fn arena_try_acquire(
 /// Internal utility function, do not use.
 ///
 /// Reserves exactly `length` stack elements, taking the arena's capacity and
-/// pool block size as arguments instead of reading the values stored by
-/// `arena_init`. `workgroup::scratch` calls it with constant sizes, so its
-/// zero-initialized arenas need no `arena_init`.
+/// pool block size as arguments. `workgroup::scratch` calls it with constant
+/// sizes, so its zero-initialized arenas need no `arena_init`.
 ///
 /// Pass the same `capacity` and `block_words` on every call for one arena.
 /// With `record` true, a failed nonzero request updates the exhaustion record.
@@ -422,7 +418,7 @@ public fn arena_stack_claim(
 /// uniform control flow with the same arena and arguments, passing their own
 /// entry-point `ctx` unchanged.
 ///
-/// The caller must meet these requirements; they are not checked at runtime:
+/// The caller is responsible for enforcing these requirements:
 ///
 /// - Pass the successful, unreleased `Allocation` returned by
 ///   `arena_acquire` or `arena_try_acquire` on this arena. Never pass a
@@ -430,8 +426,8 @@ public fn arena_stack_claim(
 /// - Release all later stack allocations first.
 /// - Every invocation must finish accessing the region before release.
 ///
-/// Uses two workgroup barriers so workgroup memory can be reused safely. Does
-/// not clear the array or synchronize storage-buffer accesses.
+/// Uses two workgroup barriers so workgroup memory can be reused safely.
+/// Preserves the array contents. Synchronize storage-buffer accesses separately.
 @if(unrestricted_pointer_parameters)
 public fn arena_release(
     arena: ptr<workgroup, Arena>,
@@ -453,7 +449,7 @@ public fn arena_release(
 ///
 /// Zero length, a disabled pool, or insufficient contiguous free blocks
 /// causes failure. Check `allocation_ok(allocation)` before use. Failed
-/// nonzero requests update the exhaustion record; zero-length requests do not.
+/// nonzero requests update the exhaustion record. Zero-length requests preserve it.
 ///
 /// Workgroup collective; compute stage only. All invocations must call in
 /// uniform control flow with the same arena and arguments, passing their own
@@ -588,15 +584,15 @@ public fn arena_pool_claim(
 /// uniform control flow with the same arena and arguments, passing their own
 /// entry-point `ctx` unchanged.
 ///
-/// The caller must meet these requirements; they are not checked at runtime:
+/// The caller is responsible for enforcing these requirements:
 ///
 /// - Pass the successful, unreleased `Allocation` returned by
 ///   `arena_pool_acquire` or `arena_pool_try_acquire` on this arena. Never
 ///   pass a failed allocation.
 /// - Every invocation must finish accessing the region before release.
 ///
-/// Uses two workgroup barriers so workgroup memory can be reused safely. Does
-/// not clear the array or synchronize storage-buffer accesses.
+/// Uses two workgroup barriers so workgroup memory can be reused safely.
+/// Preserves the array contents. Synchronize storage-buffer accesses separately.
 @if(unrestricted_pointer_parameters)
 public fn arena_pool_release(
     arena: ptr<workgroup, Arena>,
@@ -644,7 +640,7 @@ public fn arena_pool_free(
 /// Workgroup collective; compute stage only. Every invocation passes the same
 /// initialized arena in uniform control flow, with the entry point's `ctx`
 /// unchanged. Uses one workgroup barrier and returns a workgroup-uniform value.
-/// Does not clear the record.
+/// Preserves the record.
 @if(unrestricted_pointer_parameters)
 public fn arena_max_missing(arena: ptr<workgroup, Arena>, ctx: WorkgroupContext) -> u32 {
     require_workgroup_config();
@@ -660,8 +656,8 @@ public fn arena_max_missing(arena: ptr<workgroup, Arena>, ctx: WorkgroupContext)
 ///
 /// - Initialize `destination` to zero before dispatch; read it after GPU completion.
 /// - Reporters sharing a destination must use the same capacity and element units.
-/// - Repeated reports are safe and clear neither value.
-/// - Reporting does not publish other storage writes or signal dispatch completion.
+/// - Repeated reports are safe and preserve both accumulated values.
+/// - Synchronize other storage writes and track dispatch completion separately.
 @if(unrestricted_pointer_parameters)
 public fn arena_report_exhaustion(
     arena: ptr<workgroup, Arena>,

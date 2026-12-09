@@ -15,7 +15,7 @@
 //! the functions, types, and values available to other shader modules.
 //!
 //! Update the reference index (`docs/src/reference/index.md`) and the book's
-//! `SUMMARY.md` by hand when adding pages; this script does not edit them.
+//! `SUMMARY.md` by hand when adding pages.
 //!
 //! ```cargo
 //! [package]

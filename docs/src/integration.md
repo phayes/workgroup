@@ -156,9 +156,9 @@ The available checks are:
 - `require_power_of_two_workgroup()`: the total must be positive and a power of two.
 
 The requirements are checked at pipeline creation whenever the shader can
-reach the call. Putting a call inside a runtime branch does not make its
-requirement conditional. Checks in unused functions have no effect. Repeated
-and nested calls are safe; valid checks have no observable runtime effect.
+reach the call, including calls inside runtime branches. Checks in unused
+functions have no effect. Repeated and nested calls are safe; valid checks have
+no observable runtime effect.
 
 A failed check produces a division-by-zero pipeline error. On the host,
 `WorkgroupConfig::validate()` reports a zero or overflowing total with a

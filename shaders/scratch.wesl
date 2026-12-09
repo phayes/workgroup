@@ -77,8 +77,8 @@
 //! 64 blocks. Its block size defaults to the buffer capacity divided by 64,
 //! rounded up; set the block size to `0` to disable that end. Only whole blocks
 //! fit, so any leftover words at the start remain available to the stack end.
-//! Free gaps between live pool regions can be reused by pool requests, but the
-//! stack end cannot grow past the nearest live pool region.
+//! Pool requests can reuse free gaps between live pool regions. The nearest
+//! live pool region bounds the space available to the stack end.
 //!
 //! ## Participation and memory lifetime
 //!
@@ -89,8 +89,7 @@
 //! - All invocations pass the same length, `Allocation`, or report
 //!   destination for each call. Each invocation passes its own entry-point
 //!   `ctx` unchanged.
-//! - Initialize words before reading them; acquiring a region does not clear
-//!   it.
+//! - Initialize acquired words before reading them.
 //! - Use barriers when sharing data between invocations, both before reading
 //!   another invocation's writes and before overwriting words it may still
 //!   read.
@@ -101,8 +100,8 @@
 //!
 //! A region can stay allocated across library calls. You may let a helper use
 //! all or part of it, but the helper must finish before you release it. The
-//! code that acquired the region is responsible for releasing it; a helper
-//! borrowing it must not release it. Leave enough free space for any
+//! code that acquired the region retains responsibility for releasing it.
+//! Leave enough free space for any
 //! additional allocations those calls need.
 //!
 //! ## When an allocation does not fit
@@ -120,27 +119,27 @@
 //! 96 words with only 32 available records 64 missing words. A pool request
 //! records the extra whole blocks needed beyond the longest available run,
 //! converted to words and capped at `0xffffffffu`. A disabled pool end records
-//! the requested length. Zero-length requests do not record a shortfall.
+//! the requested length. Zero-length requests preserve the shortfall record.
 //!
 //! Call the buffer's `*_max_missing(ctx)` before using allocation-dependent
 //! results, especially as indices or values that control later calls. It returns
 //! the largest shortfall from either end during this workgroup's lifetime, or
 //! zero if no `*_acquire` request failed; failed `*_try_acquire` requests are
-//! never recorded. Releases and reports do not clear it.
+//! excluded. Releases and reports preserve it.
 //!
-//! The `*_try_acquire` functions reserve a region the same way but record no
-//! shortfall when it does not fit. Use them to take a larger region when there
-//! is room and fall back to a smaller one otherwise, so that only a request
-//! you cannot do without is recorded.
+//! The `*_try_acquire` functions reserve a region while preserving the shortfall
+//! record on failure. Use them to take a larger region when there is room and
+//! fall back to a smaller one otherwise. Use `*_acquire` for required allocations
+//! so their failures are recorded.
 //!
 //! Use `*_report_exhaustion` to merge shortfalls into host-readable storage.
 //! Give each buffer a separate slot, zero it before dispatch, and ensure all
 //! invocations reach reporting even on failure paths. See
 //! [allocation failures and retries](../exhaustion.md).
 //!
-//! A shortfall guides the next capacity choice but does not guarantee that the
-//! retry will succeed: later requests may have been skipped, free blocks may be
-//! fragmented, or the pool end may need a larger block size to fit within 64 blocks.
+//! A shortfall guides the next capacity choice. A retry may still fail on
+//! previously skipped requests or fragmented free blocks. The pool end may
+//! also need a larger block size to fit within 64 blocks.
 
 
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
@@ -193,8 +192,8 @@ var<workgroup> atomic_scratch_arena: Arena;
 ///
 /// Zero length or insufficient space between the stack and pool causes
 /// failure. Check `allocation_ok(allocation)` before use. Failed nonzero
-/// requests record a shortfall; zero-length requests do not. The result is
-/// workgroup-uniform, so a success check can guard collective calls.
+/// requests record a shortfall. Zero-length requests preserve the record.
+/// The result is workgroup-uniform, so a success check can guard collective calls.
 ///
 /// Follow the [participation rules](#participation-and-memory-lifetime): all
 /// invocations call in uniform control flow with the same length, passing
@@ -256,9 +255,9 @@ public fn scratch_try_acquire(length: u32, ctx: WorkgroupContext) -> Allocation 
 /// invocations call in uniform control flow with the same allocation, passing
 /// their own entry-point `ctx` unchanged.
 ///
-/// Uses two workgroup barriers so the region can be reused safely. Does not
-/// clear words, check ownership or release order, or synchronize
-/// storage-buffer accesses.
+/// Uses two workgroup barriers so the region can be reused safely and preserves
+/// its contents. The caller must enforce ownership and release order and
+/// synchronize storage-buffer accesses separately.
 @if(unrestricted_pointer_parameters)
 public fn scratch_release(allocation: Allocation, ctx: WorkgroupContext) {
     arena_release(&scratch_arena, allocation, ctx);
@@ -271,8 +270,8 @@ public fn scratch_release(allocation: Allocation, ctx: WorkgroupContext) {
 ///
 /// Zero length, a disabled pool, or insufficient contiguous free blocks
 /// causes failure. Check `allocation_ok(allocation)` before use. Failed
-/// nonzero requests record a shortfall; zero-length requests do not. The
-/// result is workgroup-uniform, so a success check can guard collective calls.
+/// nonzero requests record a shortfall. Zero-length requests preserve the record.
+/// The result is workgroup-uniform, so a success check can guard collective calls.
 ///
 /// Follow the [participation rules](#participation-and-memory-lifetime): all
 /// invocations call in uniform control flow with the same length, passing
@@ -335,8 +334,9 @@ public fn scratch_pool_try_acquire(length: u32, ctx: WorkgroupContext) -> Alloca
 /// invocations call in uniform control flow with the same allocation, passing
 /// their own entry-point `ctx` unchanged.
 ///
-/// Uses two workgroup barriers so the region can be reused safely. Does not
-/// clear words, check ownership, or synchronize storage-buffer accesses.
+/// Uses two workgroup barriers so the region can be reused safely and preserves
+/// its contents. The caller must enforce ownership and synchronize
+/// storage-buffer accesses separately.
 @if(unrestricted_pointer_parameters)
 public fn scratch_pool_release(allocation: Allocation, ctx: WorkgroupContext) {
     arena_pool_free(&scratch_arena, SCRATCH_SIZE, SCRATCH_POOL_BLOCK_WORDS, allocation, ctx);
@@ -345,7 +345,7 @@ public fn scratch_pool_release(allocation: Allocation, ctx: WorkgroupContext) {
 /// Returns the largest allocation shortfall for `scratch`, in four-byte
 /// words, from either end during this workgroup's lifetime. Zero means no
 /// `*_acquire` request failed; failed `*_try_acquire` requests are never
-/// recorded. Reading, releasing, and reporting do not clear it.
+/// recorded. Reading, releasing, and reporting preserve it.
 ///
 /// Follow the [participation rules](#participation-and-memory-lifetime): all
 /// invocations call in uniform control flow with identical arguments, except
@@ -368,9 +368,9 @@ public fn scratch_max_missing(ctx: WorkgroupContext) -> u32 {
 /// invocations call in uniform control flow with identical arguments, except
 /// for each invocation's unchanged entry-point `ctx`.
 /// All invocations must reach this call, including on failure paths. Repeated
-/// reports are safe and clear neither the local record nor the destination.
-/// Uses one workgroup barrier and at most one storage atomic operation;
-/// it does not publish other storage writes or signal dispatch completion.
+/// reports are safe and preserve both accumulated values.
+/// Uses one workgroup barrier and at most one storage atomic operation.
+/// Synchronize other storage writes and track dispatch completion separately.
 @if(unrestricted_pointer_parameters)
 public fn scratch_report_exhaustion(
     destination: ptr<storage, atomic<u32>, read_write>,
@@ -386,8 +386,8 @@ public fn scratch_report_exhaustion(
 ///
 /// Zero length or insufficient space between the stack and pool causes
 /// failure. Check `allocation_ok(allocation)` before use. Failed nonzero
-/// requests record a shortfall; zero-length requests do not. The result is
-/// workgroup-uniform, so a success check can guard collective calls.
+/// requests record a shortfall. Zero-length requests preserve the record.
+/// The result is workgroup-uniform, so a success check can guard collective calls.
 ///
 /// Follow the [participation rules](#participation-and-memory-lifetime): all
 /// invocations call in uniform control flow with the same length, passing
@@ -452,9 +452,9 @@ public fn atomic_scratch_try_acquire(length: u32, ctx: WorkgroupContext) -> Allo
 /// invocations call in uniform control flow with the same allocation, passing
 /// their own entry-point `ctx` unchanged.
 ///
-/// Uses two workgroup barriers so the region can be reused safely. Does not
-/// clear words, check ownership or release order, or synchronize
-/// storage-buffer accesses.
+/// Uses two workgroup barriers so the region can be reused safely and preserves
+/// its contents. The caller must enforce ownership and release order and
+/// synchronize storage-buffer accesses separately.
 @if(unrestricted_pointer_parameters)
 public fn atomic_scratch_release(allocation: Allocation, ctx: WorkgroupContext) {
     arena_release(&atomic_scratch_arena, allocation, ctx);
@@ -468,8 +468,8 @@ public fn atomic_scratch_release(allocation: Allocation, ctx: WorkgroupContext) 
 ///
 /// Zero length, a disabled pool, or insufficient contiguous free blocks
 /// causes failure. Check `allocation_ok(allocation)` before use. Failed
-/// nonzero requests record a shortfall; zero-length requests do not. The
-/// result is workgroup-uniform, so a success check can guard collective calls.
+/// nonzero requests record a shortfall. Zero-length requests preserve the record.
+/// The result is workgroup-uniform, so a success check can guard collective calls.
 ///
 /// Follow the [participation rules](#participation-and-memory-lifetime): all
 /// invocations call in uniform control flow with the same length, passing
@@ -537,8 +537,9 @@ public fn atomic_scratch_pool_try_acquire(length: u32, ctx: WorkgroupContext) ->
 /// invocations call in uniform control flow with the same allocation, passing
 /// their own entry-point `ctx` unchanged.
 ///
-/// Uses two workgroup barriers so the region can be reused safely. Does not
-/// clear words, check ownership, or synchronize storage-buffer accesses.
+/// Uses two workgroup barriers so the region can be reused safely and preserves
+/// its contents. The caller must enforce ownership and synchronize
+/// storage-buffer accesses separately.
 @if(unrestricted_pointer_parameters)
 public fn atomic_scratch_pool_release(allocation: Allocation, ctx: WorkgroupContext) {
     arena_pool_free(
@@ -553,7 +554,7 @@ public fn atomic_scratch_pool_release(allocation: Allocation, ctx: WorkgroupCont
 /// Returns the largest allocation shortfall for `atomic_scratch`, in four-byte
 /// words, from either end during this workgroup's lifetime. Zero means no
 /// `*_acquire` request failed; failed `*_try_acquire` requests are never
-/// recorded. Reading, releasing, and reporting do not clear it.
+/// recorded. Reading, releasing, and reporting preserve it.
 ///
 /// Follow the [participation rules](#participation-and-memory-lifetime): all
 /// invocations call in uniform control flow with identical arguments, except
@@ -576,9 +577,9 @@ public fn atomic_scratch_max_missing(ctx: WorkgroupContext) -> u32 {
 /// invocations call in uniform control flow with identical arguments, except
 /// for each invocation's unchanged entry-point `ctx`.
 /// All invocations must reach this call, including on failure paths. Repeated
-/// reports are safe and clear neither the local record nor the destination.
-/// Uses one workgroup barrier and at most one storage atomic operation;
-/// it does not publish other storage writes or signal dispatch completion.
+/// reports are safe and preserve both accumulated values.
+/// Uses one workgroup barrier and at most one storage atomic operation.
+/// Synchronize other storage writes and track dispatch completion separately.
 @if(unrestricted_pointer_parameters)
 public fn atomic_scratch_report_exhaustion(
     destination: ptr<storage, atomic<u32>, read_write>,
