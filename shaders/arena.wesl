@@ -24,8 +24,8 @@
 //! - Each buffer has one arena. Its 32 bytes of metadata must be outside the
 //!   managed space; the backing array must contain at least `capacity` elements.
 //! - `WORKGROUP_SIZE` must match the entry point's total invocation count.
-//!   The API requires the WESL `unrestricted_pointer_parameters` flag and a
-//!   compiler supporting that WGSL language feature.
+//! - Before using arena functions, check the
+//!   [compiler requirements](../compatibility.md#pointer-parameters).
 //! - Every arena operation is a workgroup collective for the compute stage.
 //!   All invocations call in the same order, in workgroup-uniform control flow,
 //!   with identical arguments and the entry point's `WorkgroupContext` unchanged.
@@ -292,7 +292,6 @@ fn arena_pool_blocks_for(length: u32, block: u32) -> u32 {
 ///   the arena metadata.
 /// - Release all live claims before reinitializing.
 /// - Uses two workgroup barriers.
-@if(unrestricted_pointer_parameters)
 public fn arena_init(
     arena: ptr<workgroup, Arena>,
     capacity: u32,
@@ -333,7 +332,6 @@ public fn arena_init(
 /// - Pass the returned allocation to `arena_release` in reverse
 ///   stack acquisition order.
 /// - Uses two workgroup barriers.
-@if(unrestricted_pointer_parameters)
 public fn arena_acquire(
     arena: ptr<workgroup, Arena>,
     length: u32,
@@ -361,7 +359,6 @@ public fn arena_acquire(
 /// - Pass the returned allocation to `arena_release` in reverse
 ///   stack acquisition order.
 /// - Uses two workgroup barriers.
-@if(unrestricted_pointer_parameters)
 public fn arena_try_acquire(
     arena: ptr<workgroup, Arena>,
     length: u32,
@@ -379,7 +376,6 @@ public fn arena_try_acquire(
 /// Pass the same `capacity` and `block_words` on every call for one arena.
 /// With `record` true, a failed nonzero request updates the exhaustion record.
 /// Release the result with `arena_release`.
-@if(unrestricted_pointer_parameters)
 public fn arena_stack_claim(
     arena: ptr<workgroup, Arena>,
     capacity: u32,
@@ -428,7 +424,6 @@ public fn arena_stack_claim(
 ///
 /// Uses two workgroup barriers so workgroup memory can be reused safely.
 /// Preserves the array contents. Synchronize storage-buffer accesses separately.
-@if(unrestricted_pointer_parameters)
 public fn arena_release(
     arena: ptr<workgroup, Arena>,
     allocation: Allocation,
@@ -462,7 +457,6 @@ public fn arena_release(
 /// - Pass the returned allocation to `arena_pool_release` in any
 ///   order.
 /// - Uses two workgroup barriers.
-@if(unrestricted_pointer_parameters)
 public fn arena_pool_acquire(
     arena: ptr<workgroup, Arena>,
     length: u32,
@@ -492,7 +486,6 @@ public fn arena_pool_acquire(
 /// - Pass the returned allocation to `arena_pool_release` in any
 ///   order.
 /// - Uses two workgroup barriers.
-@if(unrestricted_pointer_parameters)
 public fn arena_pool_try_acquire(
     arena: ptr<workgroup, Arena>,
     length: u32,
@@ -509,7 +502,6 @@ public fn arena_pool_try_acquire(
 /// Pass the same `capacity` and `block_words` on every call for one arena.
 /// With `record` true, a failed nonzero request updates the exhaustion record.
 /// Release the result with `arena_pool_free`.
-@if(unrestricted_pointer_parameters)
 public fn arena_pool_claim(
     arena: ptr<workgroup, Arena>,
     capacity: u32,
@@ -593,7 +585,6 @@ public fn arena_pool_claim(
 ///
 /// Uses two workgroup barriers so workgroup memory can be reused safely.
 /// Preserves the array contents. Synchronize storage-buffer accesses separately.
-@if(unrestricted_pointer_parameters)
 public fn arena_pool_release(
     arena: ptr<workgroup, Arena>,
     allocation: Allocation,
@@ -607,7 +598,6 @@ public fn arena_pool_release(
 /// Frees every block reserved by `allocation`, a live result of
 /// `arena_pool_claim` on this arena. Pass the same `capacity` and
 /// `block_words` that were used to claim it.
-@if(unrestricted_pointer_parameters)
 public fn arena_pool_free(
     arena: ptr<workgroup, Arena>,
     capacity: u32,
@@ -641,7 +631,6 @@ public fn arena_pool_free(
 /// initialized arena in uniform control flow, with the entry point's `ctx`
 /// unchanged. Uses one workgroup barrier and returns a workgroup-uniform value.
 /// Preserves the record.
-@if(unrestricted_pointer_parameters)
 public fn arena_max_missing(arena: ptr<workgroup, Arena>, ctx: WorkgroupContext) -> u32 {
     require_workgroup_config();
     return workgroupUniformLoad(&(*arena).max_missing);
@@ -658,7 +647,6 @@ public fn arena_max_missing(arena: ptr<workgroup, Arena>, ctx: WorkgroupContext)
 /// - Reporters sharing a destination must use the same capacity and element units.
 /// - Repeated reports are safe and preserve both accumulated values.
 /// - Synchronize other storage writes and track dispatch completion separately.
-@if(unrestricted_pointer_parameters)
 public fn arena_report_exhaustion(
     arena: ptr<workgroup, Arena>,
     destination: ptr<storage, atomic<u32>, read_write>,

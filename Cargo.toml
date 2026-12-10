@@ -8,9 +8,6 @@ readme = "README.md"
 keywords = ["wesl", "wgsl", "shader", "gpu", "compute"]
 categories = ["graphics", "rendering"]
 include = ["/src", "/shaders", "/build.rs", "/wesl.toml", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
-# naga and wgpu come from a git fork (see below), so the crate cannot be
-# published until the features it needs ship in a crates.io release.
-publish = false
 
 [features]
 default = []
@@ -21,15 +18,13 @@ wgpu = ["dep:wgpu"]
 wesl = "=0.6.0"
 # Makes the bundled shader package available to Rust applications.
 wesl-core = "0.1.0"
-# This fork of wgpu and naga supports `unrestricted_pointer_parameters`,
-# a shader language feature needed to report when scratch memory runs out.
-# Keep wgpu here and naga in dev-dependencies on the same commit so only one
-# copy of naga is built.
-wgpu = { git = "https://github.com/phayes/wgpu", rev = "2227b0f3898bc606d07ef5c5614961d49741beba", optional = true }
+# Provides the optional GPU report readback helpers. Keep this version aligned
+# with naga in dev-dependencies to avoid building two copies of the compiler.
+wgpu = { version = "31.0.1", optional = true }
 
 [build-dependencies]
 wesl = { version = "=0.6.0", features = ["package"] }
 
 [dev-dependencies]
-naga = { git = "https://github.com/phayes/wgpu", rev = "2227b0f3898bc606d07ef5c5614961d49741beba", features = ["wgsl-in"] }
+naga = { version = "31.0.1", features = ["wgsl-in"] }
 pollster = "1.0"

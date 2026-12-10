@@ -136,7 +136,7 @@ async function run(elementCount = 1_000) {
     weslSrc: { "main.wesl": mainSource },
     rootModuleName: "main",
     libs: [workgroup],
-    conditions: { subgroups: false, unrestricted_pointer_parameters: false },
+    conditions: { subgroups: false },
   });
   const module = createShaderModule(linked, device);
   const pipeline = await device.createComputePipelineAsync({
@@ -256,6 +256,6 @@ The [WESL link API](https://js.wesl-lang.dev/interfaces/LinkParams) and
 loading. [Bundler integration](https://wesl-lang.dev/docs/Getting-Started-JavaScript)
 can move linking into the build.
 
-Both optional WESL flags are disabled here. Enabling subgroups or pointer APIs
-also requires the compiler and device support described in
-[toolchain support](compatibility.md).
+The optional `subgroups` flag is disabled here. Enabling subgroups, or using
+the scratch and arena functions, also requires the compiler and device support
+described in [toolchain support](compatibility.md).

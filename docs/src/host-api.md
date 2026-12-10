@@ -17,8 +17,8 @@ options.dependencies.push(&workgroup::workgroup::PACKAGE);
 With a custom resolver, pass the package to `PackageResolver::add_package`.
 A shader library packaged in Rust lists it in `StaticPackage::dependencies`.
 
-`SUBGROUPS_FEATURE` and `POINTERS_FEATURE` are the WESL flag names for optional
-APIs. See [toolchain support](compatibility.md) before enabling them.
+`SUBGROUPS_FEATURE` is the WESL flag name for the optional subgroup API. See
+[toolchain support](compatibility.md) before enabling it.
 
 ## WorkgroupConfig
 

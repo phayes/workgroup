@@ -28,8 +28,8 @@ Allocation, release and reporting require an initialized arena.
 - Each buffer has one arena. Its 32 bytes of metadata must be outside the
   managed space; the backing array must contain at least `capacity` elements.
 - `WORKGROUP_SIZE` must match the entry point's total invocation count.
-  The API requires the WESL `unrestricted_pointer_parameters` flag and a
-  compiler supporting that WGSL language feature.
+- Before using arena functions, check the
+  [compiler requirements](../compatibility.md#pointer-parameters).
 - Every arena operation is a workgroup collective for the compute stage.
   All invocations call in the same order, in workgroup-uniform control flow,
   with identical arguments and the entry point's `WorkgroupContext` unchanged.
@@ -309,7 +309,6 @@ access memory or passed to release.
 ### `arena_init`
 
 ```wgsl
-@if(unrestricted_pointer_parameters)
 public fn arena_init(
     arena: ptr<workgroup, Arena>,
     capacity: u32,
@@ -335,7 +334,6 @@ arena, capacity and block size in uniform control flow, with the entry point's
 ### `arena_acquire`
 
 ```wgsl
-@if(unrestricted_pointer_parameters)
 public fn arena_acquire(
     arena: ptr<workgroup, Arena>,
     length: u32,
@@ -361,7 +359,6 @@ entry-point `ctx` unchanged. Initialize the arena with `arena_init` first.
 ### `arena_try_acquire`
 
 ```wgsl
-@if(unrestricted_pointer_parameters)
 public fn arena_try_acquire(
     arena: ptr<workgroup, Arena>,
     length: u32,
@@ -392,7 +389,6 @@ entry-point `ctx` unchanged. Initialize the arena with `arena_init` first.
 ### `arena_release`
 
 ```wgsl
-@if(unrestricted_pointer_parameters)
 public fn arena_release(
     arena: ptr<workgroup, Arena>,
     allocation: Allocation,
@@ -421,7 +417,6 @@ Preserves the array contents. Synchronize storage-buffer accesses separately.
 ### `arena_pool_acquire`
 
 ```wgsl
-@if(unrestricted_pointer_parameters)
 public fn arena_pool_acquire(
     arena: ptr<workgroup, Arena>,
     length: u32,
@@ -453,7 +448,6 @@ entry-point `ctx` unchanged. Initialize the arena with `arena_init` first.
 ### `arena_pool_try_acquire`
 
 ```wgsl
-@if(unrestricted_pointer_parameters)
 public fn arena_pool_try_acquire(
     arena: ptr<workgroup, Arena>,
     length: u32,
@@ -486,7 +480,6 @@ entry-point `ctx` unchanged. Initialize the arena with `arena_init` first.
 ### `arena_pool_release`
 
 ```wgsl
-@if(unrestricted_pointer_parameters)
 public fn arena_pool_release(
     arena: ptr<workgroup, Arena>,
     allocation: Allocation,
@@ -515,7 +508,6 @@ Preserves the array contents. Synchronize storage-buffer accesses separately.
 ### `arena_max_missing`
 
 ```wgsl
-@if(unrestricted_pointer_parameters)
 public fn arena_max_missing(arena: ptr<workgroup, Arena>, ctx: WorkgroupContext) -> u32
 ```
 
@@ -531,7 +523,6 @@ Preserves the record.
 ### `arena_report_exhaustion`
 
 ```wgsl
-@if(unrestricted_pointer_parameters)
 public fn arena_report_exhaustion(
     arena: ptr<workgroup, Arena>,
     destination: ptr<storage, atomic<u32>, read_write>,

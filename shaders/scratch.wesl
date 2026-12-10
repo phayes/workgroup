@@ -6,9 +6,11 @@
 //! Use of shared scratch buffers is *optional*. They will be compiled out by an
 //! optimizing compiler if unused.
 //!
-//! Every function here requires the WESL `unrestricted_pointer_parameters`
-//! flag and a compiler supporting that WGSL language feature. Without the
-//! flag, the module provides only the buffers and their capacity overrides.
+//! Before using the scratch functions, check the
+//! [compiler requirements](../compatibility.md#pointer-parameters).
+//! These functions pass references to shared memory between functions, which
+//! requires WGSL's `unrestricted_pointer_parameters` language feature. Using
+//! only the buffers and their capacity overrides does not need that feature.
 //!
 //! ## Example: Exchanging neighboring values
 //!
@@ -144,7 +146,6 @@
 
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::arena::Arena;
-@if(unrestricted_pointer_parameters)
 import workgroup::arena::{
     Allocation,
     arena_stack_claim, arena_release, arena_pool_claim, arena_pool_free, arena_max_missing,
@@ -201,7 +202,6 @@ var<workgroup> atomic_scratch_arena: Arena;
 ///
 /// Uses two workgroup barriers. Pass a successful allocation to
 /// [`scratch_release`](#scratch_release) in reverse stack acquisition order.
-@if(unrestricted_pointer_parameters)
 public fn scratch_acquire(length: u32, ctx: WorkgroupContext) -> Allocation {
     return arena_stack_claim(
         &scratch_arena,
@@ -230,7 +230,6 @@ public fn scratch_acquire(length: u32, ctx: WorkgroupContext) -> Allocation {
 ///
 /// Uses two workgroup barriers. Pass a successful allocation to
 /// [`scratch_release`](#scratch_release) in reverse stack acquisition order.
-@if(unrestricted_pointer_parameters)
 public fn scratch_try_acquire(length: u32, ctx: WorkgroupContext) -> Allocation {
     return arena_stack_claim(
         &scratch_arena,
@@ -258,7 +257,6 @@ public fn scratch_try_acquire(length: u32, ctx: WorkgroupContext) -> Allocation 
 /// Uses two workgroup barriers so the region can be reused safely and preserves
 /// its contents. The caller must enforce ownership and release order and
 /// synchronize storage-buffer accesses separately.
-@if(unrestricted_pointer_parameters)
 public fn scratch_release(allocation: Allocation, ctx: WorkgroupContext) {
     arena_release(&scratch_arena, allocation, ctx);
 }
@@ -279,7 +277,6 @@ public fn scratch_release(allocation: Allocation, ctx: WorkgroupContext) {
 ///
 /// Uses two workgroup barriers. Pass a successful allocation to
 /// [`scratch_pool_release`](#scratch_pool_release) in any order.
-@if(unrestricted_pointer_parameters)
 public fn scratch_pool_acquire(length: u32, ctx: WorkgroupContext) -> Allocation {
     return arena_pool_claim(
         &scratch_arena,
@@ -308,7 +305,6 @@ public fn scratch_pool_acquire(length: u32, ctx: WorkgroupContext) -> Allocation
 ///
 /// Uses two workgroup barriers. Pass a successful allocation to
 /// [`scratch_pool_release`](#scratch_pool_release) in any order.
-@if(unrestricted_pointer_parameters)
 public fn scratch_pool_try_acquire(length: u32, ctx: WorkgroupContext) -> Allocation {
     return arena_pool_claim(
         &scratch_arena,
@@ -337,7 +333,6 @@ public fn scratch_pool_try_acquire(length: u32, ctx: WorkgroupContext) -> Alloca
 /// Uses two workgroup barriers so the region can be reused safely and preserves
 /// its contents. The caller must enforce ownership and synchronize
 /// storage-buffer accesses separately.
-@if(unrestricted_pointer_parameters)
 public fn scratch_pool_release(allocation: Allocation, ctx: WorkgroupContext) {
     arena_pool_free(&scratch_arena, SCRATCH_SIZE, SCRATCH_POOL_BLOCK_WORDS, allocation, ctx);
 }
@@ -352,7 +347,6 @@ public fn scratch_pool_release(allocation: Allocation, ctx: WorkgroupContext) {
 /// for each invocation's unchanged entry-point `ctx`.
 /// Uses one workgroup barrier. The result is workgroup-uniform, so it can
 /// guard a branch containing collective calls.
-@if(unrestricted_pointer_parameters)
 public fn scratch_max_missing(ctx: WorkgroupContext) -> u32 {
     return arena_max_missing(&scratch_arena, ctx);
 }
@@ -371,7 +365,6 @@ public fn scratch_max_missing(ctx: WorkgroupContext) -> u32 {
 /// reports are safe and preserve both accumulated values.
 /// Uses one workgroup barrier and at most one storage atomic operation.
 /// Synchronize other storage writes and track dispatch completion separately.
-@if(unrestricted_pointer_parameters)
 public fn scratch_report_exhaustion(
     destination: ptr<storage, atomic<u32>, read_write>,
     ctx: WorkgroupContext,
@@ -396,7 +389,6 @@ public fn scratch_report_exhaustion(
 /// Uses two workgroup barriers. Pass a successful allocation to
 /// [`atomic_scratch_release`](#atomic_scratch_release) in reverse stack
 /// acquisition order.
-@if(unrestricted_pointer_parameters)
 public fn atomic_scratch_acquire(length: u32, ctx: WorkgroupContext) -> Allocation {
     return arena_stack_claim(
         &atomic_scratch_arena,
@@ -426,7 +418,6 @@ public fn atomic_scratch_acquire(length: u32, ctx: WorkgroupContext) -> Allocati
 /// Uses two workgroup barriers. Pass a successful allocation to
 /// [`atomic_scratch_release`](#atomic_scratch_release) in reverse stack
 /// acquisition order.
-@if(unrestricted_pointer_parameters)
 public fn atomic_scratch_try_acquire(length: u32, ctx: WorkgroupContext) -> Allocation {
     return arena_stack_claim(
         &atomic_scratch_arena,
@@ -455,7 +446,6 @@ public fn atomic_scratch_try_acquire(length: u32, ctx: WorkgroupContext) -> Allo
 /// Uses two workgroup barriers so the region can be reused safely and preserves
 /// its contents. The caller must enforce ownership and release order and
 /// synchronize storage-buffer accesses separately.
-@if(unrestricted_pointer_parameters)
 public fn atomic_scratch_release(allocation: Allocation, ctx: WorkgroupContext) {
     arena_release(&atomic_scratch_arena, allocation, ctx);
 }
@@ -478,7 +468,6 @@ public fn atomic_scratch_release(allocation: Allocation, ctx: WorkgroupContext) 
 /// Uses two workgroup barriers. Pass a successful allocation to
 /// [`atomic_scratch_pool_release`](#atomic_scratch_pool_release) in any
 /// order.
-@if(unrestricted_pointer_parameters)
 public fn atomic_scratch_pool_acquire(length: u32, ctx: WorkgroupContext) -> Allocation {
     return arena_pool_claim(
         &atomic_scratch_arena,
@@ -510,7 +499,6 @@ public fn atomic_scratch_pool_acquire(length: u32, ctx: WorkgroupContext) -> All
 /// Uses two workgroup barriers. Pass a successful allocation to
 /// [`atomic_scratch_pool_release`](#atomic_scratch_pool_release) in any
 /// order.
-@if(unrestricted_pointer_parameters)
 public fn atomic_scratch_pool_try_acquire(length: u32, ctx: WorkgroupContext) -> Allocation {
     return arena_pool_claim(
         &atomic_scratch_arena,
@@ -540,7 +528,6 @@ public fn atomic_scratch_pool_try_acquire(length: u32, ctx: WorkgroupContext) ->
 /// Uses two workgroup barriers so the region can be reused safely and preserves
 /// its contents. The caller must enforce ownership and synchronize
 /// storage-buffer accesses separately.
-@if(unrestricted_pointer_parameters)
 public fn atomic_scratch_pool_release(allocation: Allocation, ctx: WorkgroupContext) {
     arena_pool_free(
         &atomic_scratch_arena,
@@ -561,7 +548,6 @@ public fn atomic_scratch_pool_release(allocation: Allocation, ctx: WorkgroupCont
 /// for each invocation's unchanged entry-point `ctx`.
 /// Uses one workgroup barrier. The result is workgroup-uniform, so it can
 /// guard a branch containing collective calls.
-@if(unrestricted_pointer_parameters)
 public fn atomic_scratch_max_missing(ctx: WorkgroupContext) -> u32 {
     return arena_max_missing(&atomic_scratch_arena, ctx);
 }
@@ -580,7 +566,6 @@ public fn atomic_scratch_max_missing(ctx: WorkgroupContext) -> u32 {
 /// reports are safe and preserve both accumulated values.
 /// Uses one workgroup barrier and at most one storage atomic operation.
 /// Synchronize other storage writes and track dispatch completion separately.
-@if(unrestricted_pointer_parameters)
 public fn atomic_scratch_report_exhaustion(
     destination: ptr<storage, atomic<u32>, read_write>,
     ctx: WorkgroupContext,

@@ -6,7 +6,7 @@ eight workgroups. The final 24 invocations have no output element and skip
 their writes.
 
 You will need a local checkout of `workgroup` and a GPU backend supported by
-the repository's pinned wgpu version. This example uses no optional WESL
+wgpu 31. This example uses no optional WESL
 features and no scratch memory.
 
 ## Project files
@@ -32,16 +32,13 @@ edition = "2024"
 workgroup = { git = "https://github.com/phayes/workgroup" }
 wesl = "=0.6.0"
 pollster = "1.0"
-
-# gihub rev needed for `unrestricted_pointer_parameters` support
-# TODO: Point to normal wgpu when `unrestricted_pointer_parameters` support lands
-wgpu = { git = "https://github.com/phayes/wgpu", rev = "2227b0f3898bc606d07ef5c5614961d49741beba" }
+wgpu = "31.0.1"
 ```
 
 The package is not on crates.io yet, so this example uses a git dependency.
 If you later enable the `workgroup` Cargo feature `wgpu` for
-allocation-report readback, keep the application on this same wgpu revision
-so their types agree.
+allocation-report readback, keep the application on wgpu 31 so their types
+agree.
 
 ## The shader
 

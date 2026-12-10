@@ -95,9 +95,10 @@ public struct WorkgroupContext {
 Builtin inputs for one invocation. Use this type as a compute entry-point
 parameter, then pass the received context unchanged to library functions.
 
-All linked modules must use the same `subgroups` feature setting. With that
-feature enabled, the pinned Naga toolchain requires one-dimensional
-workgroups. Subgroup size comes from the GPU and needs no override.
+All linked modules must use the same `subgroups` feature setting. When it is
+enabled, Naga (wgpu's shader compiler) requires workgroup dimensions Y and Z
+to be one, for example `@workgroup_size(64, 1, 1)`. Subgroup size comes from
+the GPU and needs no override.
 
 If Metal reports an undeclared `index`, check for a helper parameter of that
 name. Renaming it avoids a Naga name collision; see

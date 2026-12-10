@@ -4,11 +4,7 @@
 
 use std::path::Path;
 use wesl::mangler::EscapeMangler;
-use crate::{
-    POINTERS_FEATURE,
-    config::WorkgroupConfig,
-    wgpu::ExhaustionReports,
-};
+use crate::{config::WorkgroupConfig, wgpu::ExhaustionReports};
 
 const WORKGROUP_SIZE: u32 = 8;
 const WORKGROUPS: u32 = 4;
@@ -17,7 +13,6 @@ const WORKGROUPS: u32 = 4;
 fn link() -> String {
     let mut options = wesl::CompileOptions::default();
     options.dependencies.push(&crate::workgroup::PACKAGE);
-    options.features.set(POINTERS_FEATURE, true);
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/exhaustion_report.wesl");
     wesl::Compiler::new(options)
         .compile(path)
@@ -78,6 +73,7 @@ fn attempt(
 }
 
 #[test]
+#[ignore = "needs Naga support for unrestricted_pointer_parameters"]
 fn reports_largest_shortfall_and_retry_succeeds() {
     pollster::block_on(async {
         let instance =

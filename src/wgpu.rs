@@ -41,9 +41,13 @@ impl std::error::Error for ReadError {}
 /// managed by an allocator). Bind [`Self::buffer`] in your shader as
 /// `var<storage, read_write> reports: array<atomic<u32>, N>`, with the same
 /// slot count. Workgroups can share a slot if their buffers have the same
-/// capacity and measure allocations in the same units. Enable the WESL feature
-/// `unrestricted_pointer_parameters` to use the shader's
-/// `*_report_exhaustion` helpers.
+/// capacity and measure allocations in the same units.
+///
+/// wgpu 31.0.1 rejects shaders that call the `*_report_exhaustion` helpers.
+/// See [toolchain support] before using these helpers to write reports.
+///
+/// [toolchain support]:
+/// https://phayes.github.io/workgroup/compatibility.html#pointer-parameters
 ///
 /// For each attempt:
 ///

@@ -13,16 +13,14 @@ name = "workgroup"
 [workgroups]
 size_overrides = ["workgroup::context::WORKGROUP_SIZE"]
 
-# Test the library with subgroup features disabled. Both modes enable the
-# pointer-parameter feature required by the library functions being tested.
+# Test the library without enabling subgroup operations.
 [[modes]]
 name = "plain"
-features = { subgroups = false, unrestricted_pointer_parameters = true }
+features = { subgroups = false }
 
-# Also test with subgroup features enabled. Subgroups let smaller groups of GPU
-# invocations exchange data directly. This mode is skipped on GPUs that do not
-# support subgroups.
+# Test with subgroups, which let smaller groups of GPU invocations exchange
+# data directly. This mode is skipped when the GPU does not support subgroups.
 [[modes]]
 name = "subgroups"
-features = { subgroups = true, unrestricted_pointer_parameters = true }
+features = { subgroups = true }
 subgroups = true

@@ -10,9 +10,11 @@ bind-group entry required for the scratch memory itself.
 Use of shared scratch buffers is *optional*. They will be compiled out by an
 optimizing compiler if unused.
 
-Every function here requires the WESL `unrestricted_pointer_parameters`
-flag and a compiler supporting that WGSL language feature. Without the
-flag, the module provides only the buffers and their capacity overrides.
+Before using the scratch functions, check the
+[compiler requirements](../compatibility.md#pointer-parameters).
+These functions pass references to shared memory between functions, which
+requires WGSL's `unrestricted_pointer_parameters` language feature. Using
+only the buffers and their capacity overrides does not need that feature.
 
 ## Example: Exchanging neighboring values
 
@@ -213,7 +215,6 @@ Initialize with `atomicStore` and use atomic operations for every access.
 ### `scratch_acquire`
 
 ```wgsl
-@if(unrestricted_pointer_parameters)
 public fn scratch_acquire(length: u32, ctx: WorkgroupContext) -> Allocation
 ```
 
@@ -237,7 +238,6 @@ Uses two workgroup barriers. Pass a successful allocation to
 ### `scratch_try_acquire`
 
 ```wgsl
-@if(unrestricted_pointer_parameters)
 public fn scratch_try_acquire(length: u32, ctx: WorkgroupContext) -> Allocation
 ```
 
@@ -262,7 +262,6 @@ Uses two workgroup barriers. Pass a successful allocation to
 ### `scratch_release`
 
 ```wgsl
-@if(unrestricted_pointer_parameters)
 public fn scratch_release(allocation: Allocation, ctx: WorkgroupContext)
 ```
 
@@ -286,7 +285,6 @@ synchronize storage-buffer accesses separately.
 ### `scratch_pool_acquire`
 
 ```wgsl
-@if(unrestricted_pointer_parameters)
 public fn scratch_pool_acquire(length: u32, ctx: WorkgroupContext) -> Allocation
 ```
 
@@ -310,7 +308,6 @@ Uses two workgroup barriers. Pass a successful allocation to
 ### `scratch_pool_try_acquire`
 
 ```wgsl
-@if(unrestricted_pointer_parameters)
 public fn scratch_pool_try_acquire(length: u32, ctx: WorkgroupContext) -> Allocation
 ```
 
@@ -335,7 +332,6 @@ Uses two workgroup barriers. Pass a successful allocation to
 ### `scratch_pool_release`
 
 ```wgsl
-@if(unrestricted_pointer_parameters)
 public fn scratch_pool_release(allocation: Allocation, ctx: WorkgroupContext)
 ```
 
@@ -360,7 +356,6 @@ storage-buffer accesses separately.
 ### `scratch_max_missing`
 
 ```wgsl
-@if(unrestricted_pointer_parameters)
 public fn scratch_max_missing(ctx: WorkgroupContext) -> u32
 ```
 
@@ -378,7 +373,6 @@ guard a branch containing collective calls.
 ### `scratch_report_exhaustion`
 
 ```wgsl
-@if(unrestricted_pointer_parameters)
 public fn scratch_report_exhaustion(
     destination: ptr<storage, atomic<u32>, read_write>,
     ctx: WorkgroupContext,
@@ -403,7 +397,6 @@ Synchronize other storage writes and track dispatch completion separately.
 ### `atomic_scratch_acquire`
 
 ```wgsl
-@if(unrestricted_pointer_parameters)
 public fn atomic_scratch_acquire(length: u32, ctx: WorkgroupContext) -> Allocation
 ```
 
@@ -428,7 +421,6 @@ acquisition order.
 ### `atomic_scratch_try_acquire`
 
 ```wgsl
-@if(unrestricted_pointer_parameters)
 public fn atomic_scratch_try_acquire(length: u32, ctx: WorkgroupContext) -> Allocation
 ```
 
@@ -454,7 +446,6 @@ acquisition order.
 ### `atomic_scratch_release`
 
 ```wgsl
-@if(unrestricted_pointer_parameters)
 public fn atomic_scratch_release(allocation: Allocation, ctx: WorkgroupContext)
 ```
 
@@ -479,7 +470,6 @@ synchronize storage-buffer accesses separately.
 ### `atomic_scratch_pool_acquire`
 
 ```wgsl
-@if(unrestricted_pointer_parameters)
 public fn atomic_scratch_pool_acquire(length: u32, ctx: WorkgroupContext) -> Allocation
 ```
 
@@ -505,7 +495,6 @@ order.
 ### `atomic_scratch_pool_try_acquire`
 
 ```wgsl
-@if(unrestricted_pointer_parameters)
 public fn atomic_scratch_pool_try_acquire(length: u32, ctx: WorkgroupContext) -> Allocation
 ```
 
@@ -533,7 +522,6 @@ order.
 ### `atomic_scratch_pool_release`
 
 ```wgsl
-@if(unrestricted_pointer_parameters)
 public fn atomic_scratch_pool_release(allocation: Allocation, ctx: WorkgroupContext)
 ```
 
@@ -559,7 +547,6 @@ storage-buffer accesses separately.
 ### `atomic_scratch_max_missing`
 
 ```wgsl
-@if(unrestricted_pointer_parameters)
 public fn atomic_scratch_max_missing(ctx: WorkgroupContext) -> u32
 ```
 
@@ -577,7 +564,6 @@ guard a branch containing collective calls.
 ### `atomic_scratch_report_exhaustion`
 
 ```wgsl
-@if(unrestricted_pointer_parameters)
 public fn atomic_scratch_report_exhaustion(
     destination: ptr<storage, atomic<u32>, read_write>,
     ctx: WorkgroupContext,

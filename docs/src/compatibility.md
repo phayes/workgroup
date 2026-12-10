@@ -12,9 +12,8 @@ and WESL 0.6.0. Register `workgroup::workgroup::PACKAGE` in
 custom resolver. The [Rust tutorial](rust-applications.md) includes the manifest.
 
 The optional Cargo feature `wgpu` enables device-limit checks and report
-readback helpers. It uses the wgpu/Naga fork pinned in this repository's
-`Cargo.toml`. Use that same revision in your application so its wgpu types
-match the helper API.
+readback helpers. It uses wgpu 31. Use the same major version in your
+application so its wgpu types match the helper API.
 
 The JavaScript example loads the shader sources as a local library. The
 book's recorded test with `wesl` 0.7.31 rejected the package's `public`
@@ -37,15 +36,15 @@ feature in the device's requested features.
 
 For browser WebGPU, check the adapter's `"subgroups"` feature and
 `navigator.gpu.wgslLanguageFeatures.has("subgroup_id")`. Request `"subgroups"`
-on the device and include `enable subgroups;` in the linked WGSL. The pinned
-native wgpu 30 toolchain rejects that directive, so omit it there.
+on the device and include `enable subgroups;` in the linked WGSL. Native wgpu
+30 rejected that directive, so omit it there.
 
 With the flag enabled, `WorkgroupContext` adds `subgroup_id`, `num_subgroups`,
 and `subgroup_size`. The subgroup size is a power of two from 4 to 128 and is
 the same throughout a dispatch. A subgroup can contain fewer active
 invocations than that size, such as the last subgroup of a workgroup.
 
-The pinned Naga toolchain requires one-dimensional workgroups when the
+Naga requires one-dimensional workgroups when the
 context contains these subgroup builtins. You can still use dimensional
 configuration with Y and Z set to one.
 
@@ -54,19 +53,22 @@ configuration with Y and Z set to one.
 Every function in `workgroup::arena` and `workgroup::scratch` takes or passes
 a pointer that needs WGSL's `unrestricted_pointer_parameters` language
 feature. The scratch functions hand their allocation state to the arena
-functions by pointer. Enable the matching WESL flag when using those modules:
+functions by pointer. No WESL flag is needed: the functions always link, and
+the shader compiler decides whether it accepts them.
 
-```rust
-options.features.set(workgroup::POINTERS_FEATURE, true);
+Naga, and therefore wgpu 31, does not support this language feature yet. It
+rejects a shader that calls these functions with an error such as:
+
+```text
+Argument 'arena' at index 0 is a pointer of space WorkGroup, which can't be passed into functions.
 ```
 
-Use a compiler that supports the language feature. The repository's pinned
-wgpu/Naga fork provides that support. A WESL flag selects declarations; it
-cannot add a missing compiler feature.
+In a browser, check
+`navigator.gpu.wgslLanguageFeatures.has("unrestricted_pointer_parameters")`
+before using these modules.
 
-With the flag off, `workgroup::context` is unchanged, and `workgroup::scratch`
-provides only its two buffers and their capacity overrides: none of its
-functions exist, so a shader that calls them does not link.
+Shaders that use only `workgroup::context`, or only the scratch buffers and
+their capacity overrides, compile with any WGSL compiler.
 
 ## Compiler problems
 
