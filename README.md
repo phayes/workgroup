@@ -15,10 +15,8 @@ Read the [workgroup book](https://phayes.github.io/workgroup/) online.
   dimensions, and builtin inputs in library functions.
 - [Shared scratch memory](https://phayes.github.io/workgroup/scratch-memory.html): a complete exchange example
   and the rules for capacity, lifetime, and synchronization.
-- [Host Example: Rust](https://phayes.github.io/workgroup/rust-applications.html): a complete application that
-  links a shader, writes 1,000 values, and reads them back.
-- [Host Example: TypeScript](https://phayes.github.io/workgroup/js-ts-applications.html): the browser equivalent,
-  using the `workgroup` npm package and its TypeScript helpers.
+- [Host Example: Rust](https://phayes.github.io/workgroup/rust-applications.html): a complete application example with a rust host.
+- [Host Example: TypeScript](https://phayes.github.io/workgroup/js-ts-applications.html): a complete application example with a browser host.
 
 ## Host helpers
 
