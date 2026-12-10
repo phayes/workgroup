@@ -52,6 +52,10 @@ const MIN_NODE_MAJOR: u32 = 22;
 /// License texts included so npm users can read the terms for using the library.
 const LICENSE_FILES: [&str; 2] = ["LICENSE-MIT", "LICENSE-APACHE"];
 
+/// Headings of sections omitted from the README shipped with the JavaScript
+/// package on npm. The repository's README is unchanged.
+const NPM_README_REMOVED_SECTIONS: [&str; 1] = ["## AI Usage Policy"];
+
 /// Shader files to leave out of the npm build. `wesl.toml` must list the same
 /// exclusions so the Rust and JavaScript releases agree on which modules to ship.
 const EXPECTED_EXCLUDES: [&str; 1] = ["**/*.test.wesl"];
@@ -335,7 +339,11 @@ fn npm_package(root: &Path, metadata: &Metadata) -> Result<PathBuf> {
         fs::copy(root.join(license), stage.join(license))
             .map_err(|error| format!("cannot copy {license}: {error}"))?;
     }
-    fs::copy(root.join("README.md"), stage.join("README.md"))?;
+    let readme = fs::read_to_string(root.join("README.md"))?;
+    fs::write(
+        stage.join("README.md"),
+        remove_sections(&readme, &NPM_README_REMOVED_SECTIONS)?,
+    )?;
     fs::write(stage.join("package.json"), package_json(metadata)?)?;
     fs::write(
         stage.join("wesl.toml"),
@@ -514,9 +522,54 @@ fn strip_visibility(source: &str) -> String {
     out
 }
 
+/// Creates a README copy without the requested sections and their subsections.
+/// Supply complete heading lines starting with `## ` (a Markdown section heading).
+/// Each section ends at the next line starting with `## ` or the end of the text.
+/// This also applies to lines inside code examples.
+///
+/// Returns an error if a requested heading is missing, so renamed sections cannot
+/// be accidentally included. Trailing whitespace on heading lines is ignored.
+fn remove_sections(markdown: &str, headings: &[&str]) -> Result<String> {
+    for heading in headings {
+        if !markdown.lines().any(|line| line.trim_end() == *heading) {
+            return Err(format!("README.md has no `{heading}` section to remove").into());
+        }
+    }
+
+    let mut out = String::with_capacity(markdown.len());
+    let mut removing = false;
+    for line in markdown.split_inclusive('\n') {
+        if line.starts_with("## ") {
+            removing = headings.contains(&line.trim_end());
+        }
+        if !removing {
+            out.push_str(line);
+        }
+    }
+
+    // Remove trailing spaces and blank lines, then finish the README with one newline.
+    let mut out = out.trim_end().to_owned();
+    out.push('\n');
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remove_sections_drops_each_section_up_to_the_next_heading() {
+        let readme = "# Title\n\nIntro.\n\n## Keep\n\nKept.\n\n## Drop\n\nGone.\n### Sub\n\nGone too.\n\n\
+            ## Also keep\n\nKept too.\n\n## Last\n\nGone at the end.\n";
+        let expected = "# Title\n\nIntro.\n\n## Keep\n\nKept.\n\n## Also keep\n\nKept too.\n";
+        assert_eq!(remove_sections(readme, &["## Drop", "## Last"]).unwrap(), expected);
+    }
+
+    #[test]
+    fn remove_sections_rejects_a_missing_heading() {
+        let error = remove_sections("# Title\n\n## Other\n", &["## Missing"]).unwrap_err();
+        assert!(error.to_string().contains("## Missing"), "{error}");
+    }
 
     #[test]
     fn strip_visibility_removes_keywords_from_declarations_only() {

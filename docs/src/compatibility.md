@@ -6,8 +6,8 @@ subgroups and pointer parameters, along with the toolchains used by the book.
 
 ## Package and linker setup
 
-The package is not published yet. Rust applications use a local path dependency
-and WESL 0.6.0. Register `workgroup::workgroup::PACKAGE` in
+Rust applications depend on the `workgroup` crate from crates.io and use
+WESL 0.6.0. Register `workgroup::workgroup::PACKAGE` in
 `CompileOptions::dependencies`, or use `PackageResolver::add_package` with a
 custom resolver. The [Rust tutorial](rust-applications.md) includes the manifest.
 

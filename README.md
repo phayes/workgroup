@@ -15,9 +15,9 @@ Read the [workgroup book](https://phayes.github.io/workgroup/) online.
   dimensions, and builtin inputs in library functions.
 - [Shared scratch memory](https://phayes.github.io/workgroup/scratch-memory.html): a complete exchange example
   and the rules for capacity, lifetime, and synchronization.
-- [Host Example: Rust](docs/src/rust-applications.md): a complete application that
+- [Host Example: Rust](https://phayes.github.io/workgroup/rust-applications.html): a complete application that
   links a shader, writes 1,000 values, and reads them back.
-- [Host Example: JavaScript](docs/src/js-ts-applications.md): the browser equivalent,
+- [Host Example: JavaScript](https://phayes.github.io/workgroup/js-ts-applications.html): the browser equivalent,
   including the recorded JS linker compatibility blocker.
 
 ## Shader package
@@ -36,27 +36,6 @@ covers three modules:
   shared ordinary and atomic scratch buffers.
 - [`workgroup::arena`](https://phayes.github.io/workgroup/reference/arena.html):
   stack and pool allocation over workgroup arrays you declare yourself.
-
-## Rust integration
-
-The crate is not on crates.io yet, so add it as a git dependency:
-
-```toml
-[dependencies]
-workgroup = { git = "https://github.com/phayes/workgroup" }
-wesl = "=0.6.0"
-```
-
-Register the shader package before compiling your entry point:
-
-```rust
-let mut options = wesl::CompileOptions::default();
-options.dependencies.push(&workgroup::workgroup::PACKAGE);
-```
-
-The crate also provides configuration and validation helpers. Its optional
-`wgpu` feature adds exhaustion-report readback using wgpu 31. See the
-[Rust helper reference](https://phayes.github.io/workgroup/host-api.html) and [toolchain support](https://phayes.github.io/workgroup/compatibility.html).
 
 ## AI Usage Policy
 AI use is allowed for the following:

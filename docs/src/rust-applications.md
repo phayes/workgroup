@@ -29,13 +29,12 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-workgroup = { git = "https://github.com/phayes/workgroup" }
+workgroup = "0.1"
 wesl = "=0.6.0"
 pollster = "1.0"
 wgpu = "31.0.1"
 ```
 
-The package is not on crates.io yet, so this example uses a git dependency.
 If you later enable the `workgroup` Cargo feature `wgpu` for
 allocation-report readback, keep the application on wgpu 31 so their types
 agree.

@@ -2,7 +2,7 @@
 
 `workgroup` is an experimental [WESL](https://wesl-lang.dev) package for compute
 shaders that share workgroup configuration and temporary memory across
-libraries. The package is experimental, its API may change, and it is not published yet.
+libraries. The package is experimental and its API may change.
 
 It has the following goals:
 
