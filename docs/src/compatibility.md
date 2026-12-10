@@ -34,6 +34,14 @@ need separate setup. Before requesting a wgpu device, check that
 `adapter.features()` contains `wgpu::Features::SUBGROUP` and include that
 feature in the device's requested features.
 
+If you link at runtime with the Cargo feature `wgpu`, you can set the flag
+from the device instead. It is on only when the device was created with
+`wgpu::Features::SUBGROUP`:
+
+```rust
+workgroup::wgpu::enable_subgroups(&mut options, &device);
+```
+
 For browser WebGPU, check the adapter's `"subgroups"` feature and
 `navigator.gpu.wgslLanguageFeatures.has("subgroup_id")`. Request `"subgroups"`
 on the device and include `enable subgroups;` in the linked WGSL. Native wgpu

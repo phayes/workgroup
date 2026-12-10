@@ -4,3 +4,5 @@
 #[cfg(feature = "wgpu")]
 mod exhaustion_gpu;
 mod overrides;
+#[cfg(feature = "wgpu")]
+mod subgroups_gpu;

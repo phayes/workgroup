@@ -2,7 +2,8 @@
 //! more scratch memory. Enable the `wgpu` Cargo feature to use this module.
 //!
 //! [`ExhaustionReports`] manages the buffers used to collect these reports and
-//! read them back to the CPU.
+//! read them back to the CPU. [`enable_subgroups`] configures WESL compilation
+//! to use subgroup features when they are enabled on your device.
 
 use std::{fmt, sync::mpsc};
 
@@ -175,4 +176,18 @@ impl<const N: usize> ExhaustionReports<N> {
         let (slots, _) = bytes.as_chunks::<4>();
         Ok(std::array::from_fn(|slot| u32::from_le_bytes(slots[slot])))
     }
+}
+
+/// Configures the WESL `subgroups` feature for shaders used on `device`.
+/// Subgroups are groups of shader invocations that can cooperate within a
+/// workgroup. Enabling it can unlock performance improvements for certain
+/// functions.
+///
+/// Pass the compilation `options` you will use to link shaders for `device`.
+/// Sets [`SUBGROUPS_FEATURE`](crate::SUBGROUPS_FEATURE) to `true` if the device
+/// was created with `wgpu::Features::SUBGROUP`. Hardware support alone is not
+/// enough: the feature must be enabled when creating the device.
+pub fn enable_subgroups(options: &mut wesl::CompileOptions, device: &::wgpu::Device) {
+    let enabled = device.features().contains(::wgpu::Features::SUBGROUP);
+    options.features.set(crate::SUBGROUPS_FEATURE, enabled);
 }
