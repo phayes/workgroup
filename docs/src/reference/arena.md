@@ -342,8 +342,14 @@ public fn arena_acquire(
 ) -> Allocation
 ```
 
+Reserves exactly `length` contiguous array elements at the stack end and
+returns their first index and reserved length as an `Allocation`.
+
+Zero length or insufficient space between the stack and pool causes
+failure. Check `allocation_ok(allocation)` before use.
+
 Failed nonzero requests update the exhaustion record.
-Interested hosts can check this to detect memory exaustion.
+Interested hosts can check this to detect memory exhaustion.
 
 Workgroup collective; compute stage only. All invocations must call in
 uniform control flow with the same arena and arguments, passing their own

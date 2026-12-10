@@ -5,13 +5,12 @@ them back, and checks the result. It uses 128 invocations per workgroup and
 eight workgroups. The final 24 invocations have no output element and skip
 their writes.
 
-You will need a local checkout of `workgroup` and a GPU backend supported by
-wgpu 31. This example uses no optional WESL
-features and no scratch memory.
+You will need a GPU backend supported by wgpu 31. This example uses no
+optional WESL features and no scratch memory.
 
 ## Project files
 
-Create a binary crate beside your `workgroup` checkout. Its files will be:
+Create a new binary crate. Its files will be:
 
 ```text
 workgroup-example/

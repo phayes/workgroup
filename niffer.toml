@@ -1,7 +1,6 @@
 # Configure niffer to compile and run the `*.test.wesl` shader tests beside the
 # library modules in `shaders/`. From this directory, run `niffer check` to check
 # compilation without a GPU, or `niffer test` to run the tests on a GPU.
-# See the Testing section in README.md for more information.
 
 # Use `workgroup::` at the start of imports to access library code in tests.
 [library]
