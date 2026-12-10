@@ -1,8 +1,16 @@
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::arena::{
-    Arena, ARENA_EXHAUSTED, allocation_ok, arena_init, arena_acquire,
-    arena_release, arena_max_missing, arena_pool_acquire, arena_pool_release, arena_try_acquire,
+    ARENA_EXHAUSTED,
+    Arena,
+    allocation_ok,
+    arena_acquire,
+    arena_init,
+    arena_max_missing,
+    arena_pool_acquire,
+    arena_pool_release,
     arena_pool_try_acquire,
+    arena_release,
+    arena_try_acquire
 };
 
 var<workgroup> arena: Arena;
@@ -69,8 +77,12 @@ fn test_arena_failed_claims_do_not_consume_space(ctx: WorkgroupContext) -> vec4<
     if allocation_ok(a) {
         arena_release(&arena, a, ctx);
     }
-    return vec4(a.first == 0u && b.first == 3u, zero.first == ARENA_EXHAUSTED,
-        large.first == ARENA_EXHAUSTED && full.first == ARENA_EXHAUSTED, reuse_ok);
+    return vec4(
+            a.first == 0u && b.first == 3u,
+            zero.first == ARENA_EXHAUSTED,
+            large.first == ARENA_EXHAUSTED && full.first == ARENA_EXHAUSTED,
+            reuse_ok,
+        );
 }
 
 @expects(vec4<bool>(true))
@@ -81,12 +93,22 @@ fn test_arena_capacity_arithmetic_does_not_wrap(ctx: WorkgroupContext) -> vec4<b
     let overflow = arena_acquire(&arena, 2u, ctx);
     let last = arena_acquire(&arena, 1u, ctx);
     let full = arena_acquire(&arena, 1u, ctx);
-    if allocation_ok(last) { arena_release(&arena, last, ctx); }
-    if allocation_ok(a) { arena_release(&arena, a, ctx); }
+    if allocation_ok(last) {
+        arena_release(&arena, last, ctx);
+    }
+    if allocation_ok(a) {
+        arena_release(&arena, a, ctx);
+    }
     let entire = arena_acquire(&arena, 0xffffffffu, ctx);
-    if allocation_ok(entire) { arena_release(&arena, entire, ctx); }
-    return vec4(a.first == 0u, overflow.first == ARENA_EXHAUSTED,
-        last.first == 0xfffffffeu && full.first == ARENA_EXHAUSTED, entire.first == 0u);
+    if allocation_ok(entire) {
+        arena_release(&arena, entire, ctx);
+    }
+    return vec4(
+            a.first == 0u,
+            overflow.first == ARENA_EXHAUSTED,
+            last.first == 0xfffffffeu && full.first == ARENA_EXHAUSTED,
+            entire.first == 0u,
+        );
 }
 
 @expects(vec4<bool>(true))
@@ -96,13 +118,21 @@ fn test_arena_empty_and_reinitialized_capacity(ctx: WorkgroupContext) -> vec4<bo
     let one = arena_acquire(&arena, 1u, ctx);
     arena_init(&arena, 9u, 0u, ctx);
     let a = arena_acquire(&arena, 9u, ctx);
-    if allocation_ok(a) { arena_release(&arena, a, ctx); }
+    if allocation_ok(a) {
+        arena_release(&arena, a, ctx);
+    }
     arena_init(&arena, 2u, 0u, ctx);
     let too_big = arena_acquire(&arena, 3u, ctx);
     let b = arena_acquire(&arena, 2u, ctx);
-    if allocation_ok(b) { arena_release(&arena, b, ctx); }
-    return vec4(zero.first == ARENA_EXHAUSTED && one.first == ARENA_EXHAUSTED,
-        a.first == 0u, too_big.first == ARENA_EXHAUSTED, b.first == 0u);
+    if allocation_ok(b) {
+        arena_release(&arena, b, ctx);
+    }
+    return vec4(
+            zero.first == ARENA_EXHAUSTED && one.first == ARENA_EXHAUSTED,
+            a.first == 0u,
+            too_big.first == ARENA_EXHAUSTED,
+            b.first == 0u,
+        );
 }
 
 @expects(vec4<bool>(true))
@@ -111,12 +141,20 @@ fn test_arena_independent_instances(ctx: WorkgroupContext) -> vec4<bool> {
     arena_init(&other, 11u, 0u, ctx);
     let a = arena_acquire(&arena, 3u, ctx);
     let b = arena_acquire(&other, 7u, ctx);
-    if allocation_ok(a) { arena_release(&arena, a, ctx); }
+    if allocation_ok(a) {
+        arena_release(&arena, a, ctx);
+    }
     let c = arena_acquire(&other, 4u, ctx);
     let d = arena_acquire(&arena, 5u, ctx);
-    if allocation_ok(d) { arena_release(&arena, d, ctx); }
-    if allocation_ok(c) { arena_release(&other, c, ctx); }
-    if allocation_ok(b) { arena_release(&other, b, ctx); }
+    if allocation_ok(d) {
+        arena_release(&arena, d, ctx);
+    }
+    if allocation_ok(c) {
+        arena_release(&other, c, ctx);
+    }
+    if allocation_ok(b) {
+        arena_release(&other, b, ctx);
+    }
     return vec4(a.first == 0u, b.first == 0u, c.first == 7u, d.first == 0u);
 }
 
@@ -130,16 +168,15 @@ fn test_arena_allocations_report_their_reserved_length(ctx: WorkgroupContext) ->
     let stack = arena_acquire(&arena, 5u, ctx);
     let rounded = arena_pool_acquire(&arena, 5u, ctx);
     let exact = arena_pool_try_acquire(&arena, 4u, ctx);
-    let succeeded = allocation_ok(stack) && allocation_ok(rounded)
-        && allocation_ok(exact);
+    let succeeded = allocation_ok(stack) && allocation_ok(rounded) && allocation_ok(exact);
     return array<u32, 6>(
-        stack.first,
-        select(0u, stack.length, succeeded),
-        rounded.first,
-        rounded.length,
-        exact.first,
-        exact.length,
-    );
+            stack.first,
+            select(0u, stack.length, succeeded),
+            rounded.first,
+            rounded.length,
+            exact.first,
+            exact.length,
+        );
 }
 
 // Zero-length and oversized requests fail for both stack and pool. Each
@@ -152,11 +189,13 @@ fn test_arena_failed_allocations_have_zero_length(ctx: WorkgroupContext) -> vec4
     let pool_zero = arena_pool_acquire(&arena, 0u, ctx);
     let pool_too_big = arena_pool_try_acquire(&arena, 9u, ctx);
     return vec4(
-        !allocation_ok(stack_zero) && stack_zero.first == ARENA_EXHAUSTED && stack_zero.length == 0u,
-        !allocation_ok(stack_too_big) && stack_too_big.length == 0u,
-        !allocation_ok(pool_zero) && pool_zero.first == ARENA_EXHAUSTED && pool_zero.length == 0u,
-        !allocation_ok(pool_too_big) && pool_too_big.length == 0u,
-    );
+            !allocation_ok(stack_zero) && stack_zero.first == ARENA_EXHAUSTED
+            && stack_zero.length == 0u,
+            !allocation_ok(stack_too_big) && stack_too_big.length == 0u,
+            !allocation_ok(pool_zero) && pool_zero.first == ARENA_EXHAUSTED
+            && pool_zero.length == 0u,
+            !allocation_ok(pool_too_big) && pool_too_big.length == 0u,
+        );
 }
 
 // All elements in a rounded-up pool allocation are usable. Releasing it
@@ -177,7 +216,9 @@ fn test_arena_pool_release_frees_the_whole_rounded_allocation(ctx: WorkgroupCont
         arena_pool_release(&arena, rounded, ctx);
         let again = arena_pool_acquire(&arena, 2u * WORKGROUP_SIZE, ctx);
         result.z = again.first == 0u && again.length == 2u * WORKGROUP_SIZE;
-        if allocation_ok(again) { arena_pool_release(&arena, again, ctx); }
+        if allocation_ok(again) {
+            arena_pool_release(&arena, again, ctx);
+        }
         let whole = arena_acquire(&arena, 2u * WORKGROUP_SIZE, ctx);
         result.w = whole.first == 0u;
     }
@@ -194,9 +235,13 @@ fn test_arena_shortfall_is_sticky_until_initialization(ctx: WorkgroupContext) ->
     let fail_two = arena_acquire(&arena, 5u, ctx);
     let fail_six = arena_acquire(&arena, 9u, ctx);
     let fail_one = arena_acquire(&arena, 4u, ctx);
-    if allocation_ok(parent) { arena_release(&arena, parent, ctx); }
+    if allocation_ok(parent) {
+        arena_release(&arena, parent, ctx);
+    }
     let whole = arena_acquire(&arena, 10u, ctx);
-    if allocation_ok(whole) { arena_release(&arena, whole, ctx); }
+    if allocation_ok(whole) {
+        arena_release(&arena, whole, ctx);
+    }
     let after_success = arena_max_missing(&arena, ctx);
     arena_init(&arena, 10u, 0u, ctx);
     return vec4u(initial, after_zero, after_success, arena_max_missing(&arena, ctx));
@@ -208,7 +253,9 @@ fn test_arena_shortfall_never_adds_capacity_to_request(ctx: WorkgroupContext) ->
     let parent = arena_acquire(&arena, 0xfffffffeu, ctx);
     let failed = arena_acquire(&arena, 0xffffffffu, ctx);
     let near_limit = arena_max_missing(&arena, ctx);
-    if allocation_ok(parent) { arena_release(&arena, parent, ctx); }
+    if allocation_ok(parent) {
+        arena_release(&arena, parent, ctx);
+    }
     arena_init(&arena, 0u, 0u, ctx);
     let failed_empty = arena_acquire(&arena, 0xffffffffu, ctx);
     let empty = arena_max_missing(&arena, ctx);
@@ -232,7 +279,9 @@ fn test_arena_shortfalls_are_independent(ctx: WorkgroupContext) -> vec4u {
 // Pool claims below use metadata only, except where `words` is indexed.
 
 @expects(array<u32, 6>(32u, 28u, 24u, 32u, 12u, 0u))
-fn test_arena_pool_places_runs_from_the_top_and_reuses_holes(ctx: WorkgroupContext) -> array<u32, 6> {
+fn test_arena_pool_places_runs_from_the_top_and_reuses_holes(
+    ctx: WorkgroupContext,
+) -> array<u32, 6> {
     // Ten blocks of four elements: block 0 holds elements 36 to 39.
     arena_init(&arena, 40u, 4u, ctx);
     let two_blocks = arena_pool_acquire(&arena, 5u, ctx);
@@ -245,13 +294,13 @@ fn test_arena_pool_places_runs_from_the_top_and_reuses_holes(ctx: WorkgroupConte
     let beyond = arena_pool_acquire(&arena, 9u, ctx);
     let stack = arena_acquire(&arena, 12u, ctx);
     return array<u32, 6>(
-        two_blocks.first,
-        one_block.first,
-        single.first,
-        refill.first,
-        beyond.first,
-        stack.first,
-    );
+            two_blocks.first,
+            one_block.first,
+            single.first,
+            refill.first,
+            beyond.first,
+            stack.first,
+        );
 }
 
 @expects(array<u32, 7>(12u, 8u, 4294967295u, 0u, 4294967295u, 4u, 0u))
@@ -266,22 +315,26 @@ fn test_arena_pool_edge_release_returns_space_to_the_stack(ctx: WorkgroupContext
     // Block 0 is in use and the stack covers blocks 1 to 3.
     let blocked = arena_pool_acquire(&arena, 1u, ctx);
     let missing = arena_max_missing(&arena, ctx);
-    if allocation_ok(stack) { arena_release(&arena, stack, ctx); }
+    if allocation_ok(stack) {
+        arena_release(&arena, stack, ctx);
+    }
     arena_pool_release(&arena, low, ctx);
     let whole = arena_acquire(&arena, 16u, ctx);
     return array<u32, 7>(
-        low.first,
-        edge.first,
-        too_big.first,
-        stack.first,
-        blocked.first,
-        missing,
-        whole.first,
-    );
+            low.first,
+            edge.first,
+            too_big.first,
+            stack.first,
+            blocked.first,
+            missing,
+            whole.first,
+        );
 }
 
 @expects(array<u32, 6>(0u, 4u, 4294967295u, 2u, 4294967295u, 3u))
-fn test_arena_ends_meet_with_a_partial_block_left_to_the_stack(ctx: WorkgroupContext) -> array<u32, 6> {
+fn test_arena_ends_meet_with_a_partial_block_left_to_the_stack(
+    ctx: WorkgroupContext,
+) -> array<u32, 6> {
     // Three whole blocks of three elements and one element only the stack can use.
     arena_init(&arena, 10u, 3u, ctx);
     let stack = arena_acquire(&arena, 2u, ctx);
@@ -291,17 +344,19 @@ fn test_arena_ends_meet_with_a_partial_block_left_to_the_stack(ctx: WorkgroupCon
     let gap = arena_acquire(&arena, 2u, ctx);
     let stack_full = arena_acquire(&arena, 1u, ctx);
     return array<u32, 6>(
-        stack.first,
-        pool.first,
-        pool_full.first,
-        gap.first,
-        stack_full.first,
-        arena_max_missing(&arena, ctx),
-    );
+            stack.first,
+            pool.first,
+            pool_full.first,
+            gap.first,
+            stack_full.first,
+            arena_max_missing(&arena, ctx),
+        );
 }
 
 @expects(array<u32, 7>(33u, 31u, 0u, 4294967295u, 31u, 0u, 0u))
-fn test_arena_pool_bitmap_spans_both_words_and_all_64_blocks(ctx: WorkgroupContext) -> array<u32, 7> {
+fn test_arena_pool_bitmap_spans_both_words_and_all_64_blocks(
+    ctx: WorkgroupContext,
+) -> array<u32, 7> {
     arena_init(&arena, 64u, 1u, ctx);
     let low = arena_pool_acquire(&arena, 31u, ctx);
     // Blocks 31 and 32 straddle the two bitmap words.
@@ -314,19 +369,21 @@ fn test_arena_pool_bitmap_spans_both_words_and_all_64_blocks(ctx: WorkgroupConte
     // Releasing the highest blocks leaves blocks 0 to 32 in use.
     arena_pool_release(&arena, high, ctx);
     let stack = arena_acquire(&arena, 31u, ctx);
-    if allocation_ok(stack) { arena_release(&arena, stack, ctx); }
+    if allocation_ok(stack) {
+        arena_release(&arena, stack, ctx);
+    }
     arena_pool_release(&arena, again, ctx);
     arena_pool_release(&arena, low, ctx);
     let whole = arena_acquire(&arena, 64u, ctx);
     return array<u32, 7>(
-        low.first,
-        straddle.first,
-        high.first,
-        full.first,
-        again.first,
-        stack.first,
-        whole.first,
-    );
+            low.first,
+            straddle.first,
+            high.first,
+            full.first,
+            again.first,
+            stack.first,
+            whole.first,
+        );
 }
 
 @expects(array<u32, 6>(12u, 8u, 4u, 0u, 4294967295u, 4u))
@@ -341,20 +398,22 @@ fn test_arena_pool_shortfall_counts_the_longest_free_run(ctx: WorkgroupContext) 
     arena_pool_release(&arena, c, ctx);
     let split = arena_pool_acquire(&arena, 8u, ctx);
     return array<u32, 6>(
-        a.first,
-        b.first,
-        c.first,
-        stack.first,
-        split.first,
-        arena_max_missing(&arena, ctx),
-    );
+            a.first,
+            b.first,
+            c.first,
+            stack.first,
+            split.first,
+            arena_max_missing(&arena, ctx),
+        );
 }
 
 // Tries at either end that do not fit fail without recording a shortfall; tries
 // that fit claim the same elements as the acquires would. Acquires that fail
 // afterwards still record their own shortfall.
 @expects(array<u32, 8>(4294967295u, 0u, 0u, 4u, 8u, 0u, 2u, 4u))
-fn test_arena_tries_claim_like_acquires_and_record_no_shortfall(ctx: WorkgroupContext) -> array<u32, 8> {
+fn test_arena_tries_claim_like_acquires_and_record_no_shortfall(
+    ctx: WorkgroupContext,
+) -> array<u32, 8> {
     arena_init(&arena, 16u, 4u, ctx);
     let held = arena_acquire(&arena, 4u, ctx);
     // 12 elements are free: three pool blocks, or a 12-element stack region.
@@ -375,16 +434,16 @@ fn test_arena_tries_claim_like_acquires_and_record_no_shortfall(ctx: WorkgroupCo
     let pool_failed = arena_pool_acquire(&arena, 1u, ctx);
     let pool_recorded = arena_max_missing(&arena, ctx);
     return array<u32, 8>(
-        stack_too_big.first & pool_too_big.first & zero & full & stack_failed.first
+            stack_too_big.first & pool_too_big.first & zero & full & stack_failed.first
             & pool_failed.first,
-        quiet,
-        still_quiet,
-        stack.first,
-        pool.first,
-        held.first,
-        stack_recorded,
-        pool_recorded,
-    );
+            quiet,
+            still_quiet,
+            stack.first,
+            pool.first,
+            held.first,
+            stack_recorded,
+            pool_recorded,
+        );
 }
 
 @expects(array<u32, 6>(4294967295u, 4294967295u, 4294967295u, 3u, 4294967295u, 0u))
@@ -394,7 +453,9 @@ fn test_arena_pool_overflow_disabled_and_zero_requests(ctx: WorkgroupContext) ->
     let stack = arena_acquire(&arena, 0xfffffffeu, ctx);
     let huge = arena_pool_acquire(&arena, 0xffffffffu, ctx);
     let saturated = arena_max_missing(&arena, ctx);
-    if allocation_ok(stack) { arena_release(&arena, stack, ctx); }
+    if allocation_ok(stack) {
+        arena_release(&arena, stack, ctx);
+    }
     // A block size of zero disables the pool; zero requests record nothing.
     arena_init(&arena, 10u, 0u, ctx);
     let disabled = arena_pool_acquire(&arena, 3u, ctx);
@@ -402,17 +463,19 @@ fn test_arena_pool_overflow_disabled_and_zero_requests(ctx: WorkgroupContext) ->
     let zero = arena_pool_acquire(&arena, 0u, ctx);
     let whole = arena_acquire(&arena, 10u, ctx);
     return array<u32, 6>(
-        huge.first,
-        saturated,
-        disabled.first,
-        disabled_missing,
-        zero.first,
-        whole.first,
-    );
+            huge.first,
+            saturated,
+            disabled.first,
+            disabled_missing,
+            zero.first,
+            whole.first,
+        );
 }
 
 @expects(vec4<bool>(true))
-fn test_arena_pool_claim_and_parent_stack_claim_keep_their_data(ctx: WorkgroupContext) -> vec4<bool> {
+fn test_arena_pool_claim_and_parent_stack_claim_keep_their_data(
+    ctx: WorkgroupContext,
+) -> vec4<bool> {
     arena_init(&arena, 2u * WORKGROUP_SIZE, WORKGROUP_SIZE, ctx);
     let parent = arena_acquire(&arena, WORKGROUP_SIZE, ctx);
     var result = vec4<bool>(false);

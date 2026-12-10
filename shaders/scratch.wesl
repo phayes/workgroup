@@ -143,13 +143,16 @@
 //! previously skipped requests or fragmented free blocks. The pool end may
 //! also need a larger block size to fit within 64 blocks.
 
-
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::arena::Arena;
 import workgroup::arena::{
     Allocation,
-    arena_stack_claim, arena_release, arena_pool_claim, arena_pool_free, arena_max_missing,
+    arena_max_missing,
+    arena_pool_claim,
+    arena_pool_free,
+    arena_release,
     arena_report_exhaustion,
+    arena_stack_claim
 };
 
 /// Ordinary capacity in four-byte words. Defaults to four words per invocation.
@@ -204,13 +207,13 @@ var<workgroup> atomic_scratch_arena: Arena;
 /// [`scratch_release`](#scratch_release) in reverse stack acquisition order.
 public fn scratch_acquire(length: u32, ctx: WorkgroupContext) -> Allocation {
     return arena_stack_claim(
-        &scratch_arena,
-        SCRATCH_SIZE,
-        SCRATCH_POOL_BLOCK_WORDS,
-        length,
-        true,
-        ctx,
-    );
+            &scratch_arena,
+            SCRATCH_SIZE,
+            SCRATCH_POOL_BLOCK_WORDS,
+            length,
+            true,
+            ctx,
+        );
 }
 
 /// Reserves contiguous words at the stack end of `scratch` and returns an
@@ -232,13 +235,13 @@ public fn scratch_acquire(length: u32, ctx: WorkgroupContext) -> Allocation {
 /// [`scratch_release`](#scratch_release) in reverse stack acquisition order.
 public fn scratch_try_acquire(length: u32, ctx: WorkgroupContext) -> Allocation {
     return arena_stack_claim(
-        &scratch_arena,
-        SCRATCH_SIZE,
-        SCRATCH_POOL_BLOCK_WORDS,
-        length,
-        false,
-        ctx,
-    );
+            &scratch_arena,
+            SCRATCH_SIZE,
+            SCRATCH_POOL_BLOCK_WORDS,
+            length,
+            false,
+            ctx,
+        );
 }
 
 /// Releases the most recent live stack allocation in `scratch`. Release all
@@ -279,13 +282,13 @@ public fn scratch_release(allocation: Allocation, ctx: WorkgroupContext) {
 /// [`scratch_pool_release`](#scratch_pool_release) in any order.
 public fn scratch_pool_acquire(length: u32, ctx: WorkgroupContext) -> Allocation {
     return arena_pool_claim(
-        &scratch_arena,
-        SCRATCH_SIZE,
-        SCRATCH_POOL_BLOCK_WORDS,
-        length,
-        true,
-        ctx,
-    );
+            &scratch_arena,
+            SCRATCH_SIZE,
+            SCRATCH_POOL_BLOCK_WORDS,
+            length,
+            true,
+            ctx,
+        );
 }
 
 /// Reserves contiguous words at the pool end of `scratch` and returns an
@@ -307,13 +310,13 @@ public fn scratch_pool_acquire(length: u32, ctx: WorkgroupContext) -> Allocation
 /// [`scratch_pool_release`](#scratch_pool_release) in any order.
 public fn scratch_pool_try_acquire(length: u32, ctx: WorkgroupContext) -> Allocation {
     return arena_pool_claim(
-        &scratch_arena,
-        SCRATCH_SIZE,
-        SCRATCH_POOL_BLOCK_WORDS,
-        length,
-        false,
-        ctx,
-    );
+            &scratch_arena,
+            SCRATCH_SIZE,
+            SCRATCH_POOL_BLOCK_WORDS,
+            length,
+            false,
+            ctx,
+        );
 }
 
 /// Releases all blocks reserved by a live pool allocation in `scratch`. Pool
@@ -391,13 +394,13 @@ public fn scratch_report_exhaustion(
 /// acquisition order.
 public fn atomic_scratch_acquire(length: u32, ctx: WorkgroupContext) -> Allocation {
     return arena_stack_claim(
-        &atomic_scratch_arena,
-        ATOMIC_SCRATCH_SIZE,
-        ATOMIC_SCRATCH_POOL_BLOCK_WORDS,
-        length,
-        true,
-        ctx,
-    );
+            &atomic_scratch_arena,
+            ATOMIC_SCRATCH_SIZE,
+            ATOMIC_SCRATCH_POOL_BLOCK_WORDS,
+            length,
+            true,
+            ctx,
+        );
 }
 
 /// Reserves contiguous words at the stack end of `atomic_scratch` and returns
@@ -420,13 +423,13 @@ public fn atomic_scratch_acquire(length: u32, ctx: WorkgroupContext) -> Allocati
 /// acquisition order.
 public fn atomic_scratch_try_acquire(length: u32, ctx: WorkgroupContext) -> Allocation {
     return arena_stack_claim(
-        &atomic_scratch_arena,
-        ATOMIC_SCRATCH_SIZE,
-        ATOMIC_SCRATCH_POOL_BLOCK_WORDS,
-        length,
-        false,
-        ctx,
-    );
+            &atomic_scratch_arena,
+            ATOMIC_SCRATCH_SIZE,
+            ATOMIC_SCRATCH_POOL_BLOCK_WORDS,
+            length,
+            false,
+            ctx,
+        );
 }
 
 /// Releases the most recent live stack allocation in `atomic_scratch`.
@@ -470,13 +473,13 @@ public fn atomic_scratch_release(allocation: Allocation, ctx: WorkgroupContext) 
 /// order.
 public fn atomic_scratch_pool_acquire(length: u32, ctx: WorkgroupContext) -> Allocation {
     return arena_pool_claim(
-        &atomic_scratch_arena,
-        ATOMIC_SCRATCH_SIZE,
-        ATOMIC_SCRATCH_POOL_BLOCK_WORDS,
-        length,
-        true,
-        ctx,
-    );
+            &atomic_scratch_arena,
+            ATOMIC_SCRATCH_SIZE,
+            ATOMIC_SCRATCH_POOL_BLOCK_WORDS,
+            length,
+            true,
+            ctx,
+        );
 }
 
 /// Reserves contiguous words at the pool end of `atomic_scratch` and returns
@@ -501,13 +504,13 @@ public fn atomic_scratch_pool_acquire(length: u32, ctx: WorkgroupContext) -> All
 /// order.
 public fn atomic_scratch_pool_try_acquire(length: u32, ctx: WorkgroupContext) -> Allocation {
     return arena_pool_claim(
-        &atomic_scratch_arena,
-        ATOMIC_SCRATCH_SIZE,
-        ATOMIC_SCRATCH_POOL_BLOCK_WORDS,
-        length,
-        false,
-        ctx,
-    );
+            &atomic_scratch_arena,
+            ATOMIC_SCRATCH_SIZE,
+            ATOMIC_SCRATCH_POOL_BLOCK_WORDS,
+            length,
+            false,
+            ctx,
+        );
 }
 
 /// Releases all blocks reserved by a live pool allocation in
