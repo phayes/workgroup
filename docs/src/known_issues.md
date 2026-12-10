@@ -11,9 +11,12 @@ requires a power-of-two total, a size such as 96 will fail even though it is
 a valid size for other shaders.
 
 The shader's requirement checks use division by zero to reject incompatible
-pipeline constants. In Rust, call `WorkgroupConfig::validate()` and the
-relevant `require_*` methods before pipeline creation for a readable error.
-See [workgroup requirements](integration.md#workgroup-requirements).
+pipeline constants. For a readable error about a zero or overflowing total,
+call `WorkgroupConfig::validate()` in Rust, or `validate()` in TypeScript,
+before pipeline creation. The host helpers do not check the requirements of
+the shader's other `require_*` functions, such as a power-of-two total; check
+those in your application if you want an earlier error. See
+[workgroup requirements](integration.md#workgroup-requirements).
 
 ## An override name is unknown
 
@@ -34,10 +37,11 @@ failed allocation. See [allocation failures and retries](exhaustion.md).
 
 ## JavaScript linking fails at `public`
 
-The book's recorded test with `wesl` 0.7.31 rejected this package's visibility
-qualifiers. The [browser example](js-ts-applications.md) is blocked at shader
-linking with that version even if TypeScript checking and bundling succeed.
-It requires a linker that supports the package's syntax.
+`wesl` 0.7.31 rejects the `public` and `private` keywords. The modules in the
+`workgroup` npm package omit them, but a shader copied from this repository's
+`shaders/` directory or from a Rust example still contains them. Remove the
+keywords from your own shaders, and link against the npm package's bundles as
+in the [browser example](js-ts-applications.md).
 
 ## Metal reports an undeclared `index`
 

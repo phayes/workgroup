@@ -1,0 +1,20 @@
+{
+  "name": "workgroup-host-dev",
+  "private": true,
+  "type": "module",
+  "description": "Development workspace for the TypeScript helpers shipped in the workgroup npm package",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "pretest": "rust-script ../scripts/publish.rs --stage-only",
+    "test": "tsc -p tsconfig.test.json && node --test \"dist-test/test/**/*.test.js\""
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "typescript": "7.0.2",
+    "webgpu": "0.6.2",
+    "wesl": "0.7.31"
+  }
+}

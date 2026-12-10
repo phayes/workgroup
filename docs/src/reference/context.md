@@ -31,7 +31,10 @@ observable runtime effect and can be optimized away.
 
 A failed requirement produces a division-by-zero pipeline error. Never set
 the internal `valid_*` overrides on the host; that bypasses the checks.
-The Rust `WorkgroupConfig` methods provide readable errors before creation.
+On the host, `WorkgroupConfig` validation (Rust or TypeScript) reports a zero
+or overflowing total with a readable error before creation. Other
+requirements, such as a power-of-two total, are checked only at pipeline
+creation.
 
 ## Invocation context
 

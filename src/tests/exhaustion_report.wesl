@@ -1,8 +1,8 @@
 // Each workgroup asks both scratch pools for more than they may hold, then
 // reports each pool's shortfall into its own slot. Requests grow with the
 // workgroup ID so the host can tell a maximum from a single report.
-public import workgroup::context::WORKGROUP_SIZE;
-public import workgroup::scratch::{SCRATCH_SIZE, ATOMIC_SCRATCH_SIZE};
+import workgroup::context::WORKGROUP_SIZE;
+import workgroup::scratch::{SCRATCH_SIZE, ATOMIC_SCRATCH_SIZE};
 import workgroup::arena::allocation_ok;
 import workgroup::context::WorkgroupContext;
 import workgroup::scratch::{

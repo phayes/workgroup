@@ -18,7 +18,14 @@ Read the [workgroup book](https://phayes.github.io/workgroup/) online.
 - [Host Example: Rust](https://phayes.github.io/workgroup/rust-applications.html): a complete application that
   links a shader, writes 1,000 values, and reads them back.
 - [Host Example: JavaScript](https://phayes.github.io/workgroup/js-ts-applications.html): the browser equivalent,
-  including the recorded JS linker compatibility blocker.
+  using the `workgroup` npm package and its TypeScript helpers.
+
+## Host helpers
+
+The Rust crate and the npm package include helpers that build pipeline
+constants, budget workgroup storage, and read allocation reports back from the
+GPU. See the [Rust helpers](https://phayes.github.io/workgroup/host-api.html)
+and the [TypeScript helpers](https://phayes.github.io/workgroup/typescript-helpers.html).
 
 ## Shader package
 

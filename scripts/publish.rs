@@ -1,8 +1,9 @@
 #!/usr/bin/env rust-script
 //! Prepares `workgroup` releases for crates.io (Rust) and npm (JavaScript).
 //! Run `rust-script scripts/publish.rs [cargo] [npm] [--publish] [--allow-dirty]`
-//! from the repository, or replace `scripts/publish.rs` with its path when
-//! running from another directory.
+//! or use `rust-script scripts/publish.rs --stage-only` to build npm files locally.
+//! Run from the repository, or
+//! replace `scripts/publish.rs` with its path when running from another directory.
 //!
 //! - Choose `cargo` or `npm` to prepare one package, or omit both to prepare both.
 //! - By default, the script builds packages and checks publishing with
@@ -11,6 +12,12 @@
 //!   once per registry, so choose a new version before releasing an update.
 //! - Add `--allow-dirty` to try packaging changes that have not been committed
 //!   to Git. This option is available only for dry runs.
+//! - Use `--stage-only` to prepare `target/npm-package/stage/` without creating
+//!   an archive or checking publication. This allows uncommitted changes and
+//!   cannot be combined with `cargo` or `--publish`.
+//!
+//! The npm package includes shader bundles and JavaScript helpers with TypeScript
+//! declarations for configuring workgroups and using WebGPU.
 //!
 //! Before building packages, the script checks shader formatting. If the check
 //! fails, run `rust-script scripts/format.rs` and resolve any errors before
@@ -20,7 +27,9 @@
 //! registry that still needs the release.
 //!
 //! The npm build requires Node.js 22 or later, available as `node` in your
-//! terminal, and network access so `npx` can fetch the packaging tool. Files
+//! terminal, and network access so `npx` can fetch the packaging tool and
+//! `npm ci` can install the locked dependencies in `ts/`, including the TypeScript
+//! compiler. This replaces any existing `ts/node_modules/` installation. Files
 //! prepared for npm are in `target/npm-package/stage/`; the installable archive
 //! is `target/npm-package/workgroup-<version>.tgz`. Before uploading, sign in to
 //! the selected registries with `cargo login` and/or `npm login`.
@@ -60,6 +69,13 @@ const NPM_README_REMOVED_SECTIONS: [&str; 1] = ["## AI Usage Policy"];
 /// exclusions so the Rust and JavaScript releases agree on which modules to ship.
 const EXPECTED_EXCLUDES: [&str; 1] = ["**/*.test.wesl"];
 
+/// Package-relative directory for the compiled JavaScript helpers and TypeScript declarations.
+const HOST_DIR: &str = "dist/host";
+
+/// Package subpath for WebGPU helpers, without the `./` prefix.
+/// Exposes imports such as `import { ExhaustionReports } from "workgroup/webgpu"`.
+const WEBGPU_EXPORT: &str = "webgpu";
+
 fn main() -> Result<()> {
     let options = Options::parse(std::env::args().skip(1))?;
 
@@ -73,7 +89,7 @@ fn main() -> Result<()> {
     let metadata = Metadata::load(&root)?;
 
     // Require committed files unless this is a dry run that allows local changes.
-    if !options.allow_dirty {
+    if !options.allow_dirty && !options.stage_only {
         require_clean_tree(&root)?;
     }
 
@@ -84,6 +100,13 @@ fn main() -> Result<()> {
             .arg("--check"),
         "shader format check",
     )?;
+
+    // Stop after preparing the npm files; do not archive or publish them.
+    if options.stage_only {
+        let stage = npm_stage(&root, &metadata)?;
+        println!("\nStaged the npm package for workgroup {} in {}.", metadata.version, stage.display());
+        return Ok(());
+    }
 
     // Prepare all requested packages before starting the publishing steps.
     if options.cargo {
@@ -128,8 +151,9 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-/// Release choices from the command line. Parsing selects both registries by
-/// default and rejects uploads when uncommitted changes are allowed.
+/// Command-line release options. The default is a dry run for both registries.
+/// `--stage-only` selects npm files only and forbids `cargo` and `--publish`.
+/// `--allow-dirty` cannot be combined with `--publish`.
 struct Options {
     /// Prepare the Rust package for crates.io.
     cargo: bool,
@@ -139,24 +163,42 @@ struct Options {
     publish: bool,
     /// Include local changes that have not been committed to Git.
     allow_dirty: bool,
+    /// Prepare npm files only, allowing uncommitted changes and skipping publication checks.
+    stage_only: bool,
 }
 
 impl Options {
     fn parse(args: impl Iterator<Item = String>) -> Result<Self> {
-        let mut options = Self { cargo: false, npm: false, publish: false, allow_dirty: false };
+        let mut options = Self {
+            cargo: false,
+            npm: false,
+            publish: false,
+            allow_dirty: false,
+            stage_only: false,
+        };
         for arg in args {
             match arg.as_str() {
                 "cargo" => options.cargo = true,
                 "npm" => options.npm = true,
                 "--publish" => options.publish = true,
                 "--allow-dirty" => options.allow_dirty = true,
+                "--stage-only" => options.stage_only = true,
                 other => {
                     return Err(format!(
-                        "unknown argument `{other}`; expected cargo, npm, --publish, or --allow-dirty"
+                        "unknown argument `{other}`; expected cargo, npm, --publish, \
+                         --allow-dirty, or --stage-only"
                     )
                     .into());
                 }
             }
+        }
+        if options.stage_only {
+            if options.cargo || options.publish {
+                return Err("--stage-only builds the npm files only; it cannot be combined \
+                            with cargo or --publish"
+                    .into());
+            }
+            options.npm = true;
         }
         if !options.cargo && !options.npm {
             options.cargo = true;
@@ -316,15 +358,37 @@ fn cargo_package(root: &Path, options: &Options) -> Result<()> {
 // ---------------------------------------------------------------------------
 // npm
 
-/// Prepares the JavaScript package, checks that each shader module has a bundle,
-/// and returns the path to the npm archive.
+/// Builds the npm package and returns its `.tgz` archive path without publishing it.
 fn npm_package(root: &Path, metadata: &Metadata) -> Result<PathBuf> {
-    require_node()?;
-    let out = root.join("target/npm-package");
-    let stage = out.join("stage");
+    let stage = npm_stage(root, metadata)?;
+    let out = stage.parent().ok_or("stage directory has no parent")?;
 
-    // Copy shaders into a temporary build directory, adapting them for the
-    // JavaScript shader tools without changing the original source files.
+    // Pack the staged files into an installable npm archive.
+    run(
+        Command::new("npm")
+            .arg("pack")
+            .arg("--pack-destination")
+            .arg(out)
+            .current_dir(&stage),
+        "npm pack",
+    )?;
+    let archive = out.join(format!("{}-{}.tgz", metadata.name, metadata.version));
+    if !archive.is_file() {
+        return Err(format!("npm pack did not write {}", archive.display()).into());
+    }
+    Ok(archive)
+}
+
+/// Rebuilds `target/npm-package/stage/` and returns its path.
+/// Requires Node.js and npm; installs the locked dependencies in `ts/`.
+/// Returns an error if packaging or compilation fails, expected outputs are
+/// missing, or a shader module conflicts with the `./webgpu` export.
+fn npm_stage(root: &Path, metadata: &Metadata) -> Result<PathBuf> {
+    require_node()?;
+    let stage = root.join("target/npm-package/stage");
+
+    // Replace the previous staged package and copy shaders with visibility
+    // markers removed for the JavaScript linker.
     fresh_dir(&stage)?;
     let modules = library_modules(&root.join("shaders"))?;
     for module in &modules {
@@ -334,7 +398,7 @@ fn npm_package(root: &Path, metadata: &Metadata) -> Result<PathBuf> {
         fs::write(&destination, strip_visibility(&source))?;
     }
 
-    // Include package settings, license terms, and the user guide.
+    // Add the package manifest, shader settings, licenses, and npm README.
     for license in LICENSE_FILES {
         fs::copy(root.join(license), stage.join(license))
             .map_err(|error| format!("cannot copy {license}: {error}"))?;
@@ -353,7 +417,7 @@ fn npm_package(root: &Path, metadata: &Metadata) -> Result<PathBuf> {
         ),
     )?;
 
-    // Build JavaScript bundles and check that no shader module was missed.
+    // Bundle every shader module and verify that each output exists.
     run(
         Command::new("npx")
             .args(["--yes", WESL_PACKAGER, "--multiBundle"])
@@ -369,20 +433,35 @@ fn npm_package(root: &Path, metadata: &Metadata) -> Result<PathBuf> {
         return Err(format!("wesl-packager wrote no bundle for: {missing:?}").into());
     }
 
-    // Create the .tgz archive that npm installs or uploads.
-    run(
-        Command::new("npm")
-            .arg("pack")
-            .arg("--pack-destination")
-            .arg(&out)
-            .current_dir(&stage),
-        "npm pack",
-    )?;
-    let archive = out.join(format!("{}-{}.tgz", metadata.name, metadata.version));
-    if !archive.is_file() {
-        return Err(format!("npm pack did not write {}", archive.display()).into());
+    // Reserve `workgroup/webgpu` for the helpers; a shader at this subpath
+    // would be inaccessible through the package exports.
+    if modules.iter().any(|module| module.with_extension("") == Path::new(WEBGPU_EXPORT)) {
+        return Err(format!(
+            "shader module `{WEBGPU_EXPORT}` would be hidden by the TypeScript `./{WEBGPU_EXPORT}` export"
+        )
+        .into());
     }
-    Ok(archive)
+
+    // Install locked build dependencies, then emit JavaScript and type
+    // declarations into the staged package.
+    let ts = root.join("ts");
+    run(Command::new("npm").arg("ci").current_dir(&ts), "npm ci (ts)")?;
+    run(
+        Command::new("npx")
+            .args(["tsc", "-p", "tsconfig.json", "--outDir"])
+            .arg(stage.join(HOST_DIR))
+            .current_dir(&ts),
+        "TypeScript build",
+    )?;
+    let missing = ["index.js", "index.d.ts", "webgpu-index.js", "webgpu-index.d.ts"]
+        .map(|file| stage.join(HOST_DIR).join(file))
+        .into_iter()
+        .filter(|file| !file.is_file())
+        .collect::<Vec<_>>();
+    if !missing.is_empty() {
+        return Err(format!("the TypeScript build wrote no: {missing:?}").into());
+    }
+    Ok(stage)
 }
 
 /// Creates npm's `package.json`, including release details, shipped files,
@@ -405,6 +484,14 @@ fn package_json(metadata: &Metadata) -> Result<String> {
         "type": "module",
         "files": files,
         "exports": {
+            ".": {
+                "types": format!("./{HOST_DIR}/index.d.ts"),
+                "import": format!("./{HOST_DIR}/index.js"),
+            },
+            format!("./{WEBGPU_EXPORT}"): {
+                "types": format!("./{HOST_DIR}/webgpu-index.d.ts"),
+                "import": format!("./{HOST_DIR}/webgpu-index.js"),
+            },
             "./*": {
                 "types": "./dist/weslBundle.d.ts",
                 "import": "./dist/*/weslBundle.js",
@@ -604,6 +691,42 @@ mod tests {
     fn options_default_to_a_dry_run_of_both_registries() {
         let options = Options::parse(std::iter::empty()).unwrap();
         assert!(options.cargo && options.npm && !options.publish && !options.allow_dirty);
+    }
+
+    #[test]
+    fn options_stage_only_selects_npm_alone() {
+        let args = ["--stage-only"].map(str::to_owned);
+        let options = Options::parse(args.into_iter()).unwrap();
+        assert!(options.stage_only && options.npm && !options.cargo && !options.publish);
+    }
+
+    #[test]
+    fn options_reject_stage_only_with_cargo_or_publish() {
+        for other in ["cargo", "--publish"] {
+            let args = ["--stage-only", other].map(str::to_owned);
+            let error = Options::parse(args.into_iter()).err().unwrap();
+            assert!(error.to_string().contains("--stage-only"), "{error}");
+        }
+    }
+
+    #[test]
+    fn package_json_exports_host_entry_points_and_shader_bundles() {
+        let metadata = Metadata {
+            name: "workgroup".to_owned(),
+            version: "0.0.0".to_owned(),
+            description: String::new(),
+            license: String::new(),
+            repository: String::new(),
+            homepage: String::new(),
+            keywords: Vec::new(),
+            edition: String::new(),
+        };
+        let manifest: serde_json::Value =
+            serde_json::from_str(&package_json(&metadata).unwrap()).unwrap();
+        let exports = manifest["exports"].as_object().unwrap();
+        assert_eq!(exports["."]["import"], "./dist/host/index.js");
+        assert_eq!(exports["./webgpu"]["types"], "./dist/host/webgpu-index.d.ts");
+        assert_eq!(exports["./*"]["import"], "./dist/*/weslBundle.js");
     }
 
     #[test]

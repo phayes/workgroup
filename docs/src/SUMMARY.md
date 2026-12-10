@@ -18,6 +18,7 @@
 # Reference
 
 - [Rust helpers](host-api.md)
+- [TypeScript helpers](typescript-helpers.md)
 - [Shader modules](reference/index.md)
   - [context](reference/context.md)
   - [scratch](reference/scratch.md)

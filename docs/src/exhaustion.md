@@ -118,9 +118,32 @@ each attempt and copy after its dispatches. `read` waits for the submission
 and returns an array with one shortfall per slot, in the shader's slot order,
 so each can be given a name.
 
-In WebGPU, use a storage buffer with `COPY_DST` and `COPY_SRC` usages. Clear it
-with `encoder.clearBuffer`, copy it to a `MAP_READ | COPY_DST` buffer after the
-pass, and map that buffer as in the [browser example](js-ts-applications.md).
+## Readback in TypeScript
+
+`workgroup/webgpu` provides the same helper for WebGPU. The slot count is a
+constructor argument, and `read` is asynchronous:
+
+```ts
+import { ExhaustionReports } from "workgroup/webgpu";
+
+const reports = new ExhaustionReports(device, 2);
+// Use { buffer: reports.buffer } at the shader's report binding.
+
+const encoder = device.createCommandEncoder();
+reports.clear(encoder);
+const pass = encoder.beginComputePass();
+pass.setPipeline(pipeline);
+pass.setBindGroup(0, bindGroup);
+pass.dispatchWorkgroups(x, y, z);
+pass.end();
+reports.copyToReadback(encoder);
+device.queue.submit([encoder.finish()]);
+const [scratchMissing, atomicMissing] = await reports.read();
+```
+
+The slot count must match the shader's array length. `read` waits for the
+submitted copy and returns a `Uint32Array` with one shortfall per slot. Call
+`reports.destroy()` when you no longer need its buffers.
 
 ## A larger capacity for the next attempt
 

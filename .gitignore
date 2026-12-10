@@ -1,1 +1,4 @@
 /target
+/ts/node_modules
+/ts/dist
+/ts/dist-test

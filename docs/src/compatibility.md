@@ -11,14 +11,17 @@ WESL 0.6.0. Register `workgroup::workgroup::PACKAGE` in
 `CompileOptions::dependencies`, or use `PackageResolver::add_package` with a
 custom resolver. The [Rust tutorial](rust-applications.md) includes the manifest.
 
-The optional Cargo feature `wgpu` enables device-limit checks and report
-readback helpers. It uses wgpu 31. Use the same major version in your
-application so its wgpu types match the helper API.
+The optional Cargo feature `wgpu` adds `ExhaustionReports`, which reads
+allocation reports back from the GPU, and `enable_subgroups`. It uses wgpu 31.
+Use the same major version in your application so its wgpu types match the
+helper API.
 
-The JavaScript example loads the shader sources as a local library. The
-book's recorded test with `wesl` 0.7.31 rejected the package's `public`
-qualifiers. The [browser chapter](js-ts-applications.md) preserves the intended
-source syntax and identifies where linking is blocked. Verifying GPU execution also requires successful shader linking.
+JavaScript applications install the `workgroup` npm package and pass its
+shader bundles, such as `workgroup/context`, to the `wesl` linker's `libs`
+option. The book's examples are tested with `wesl` 0.7.31. That version does
+not accept the `public` and `private` keywords, so the npm package's modules
+omit them; leave them out of your own shaders too. The package also contains
+the [TypeScript helpers](typescript-helpers.md).
 
 ## Subgroups
 

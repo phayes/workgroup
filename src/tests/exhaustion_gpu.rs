@@ -72,6 +72,22 @@ fn attempt(
     reports.read(device, submission).unwrap()
 }
 
+/// Checks that the linked report shader declares every override supplied by
+/// the workgroup configuration, without requiring a GPU.
+#[test]
+fn report_shader_links_with_configurable_overrides() {
+    let wgsl = link();
+    let config = WorkgroupConfig::linear(WORKGROUP_SIZE)
+        .with_scratch_words(7)
+        .with_atomic_scratch_words(3);
+    for (name, _) in config.pipeline_constants(&EscapeMangler).unwrap() {
+        assert!(
+            wgsl.contains(&format!("override {name}")),
+            "missing override {name} in:\n{wgsl}"
+        );
+    }
+}
+
 #[test]
 #[ignore = "needs Naga support for unrestricted_pointer_parameters"]
 fn reports_largest_shortfall_and_retry_succeeds() {

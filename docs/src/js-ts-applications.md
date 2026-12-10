@@ -2,12 +2,9 @@
 
 This chapter shows the browser equivalent of the [Rust example](rust-applications.md):
 a shader writes `0` through `999`, and the application reads and checks the
-values. Vite loads the WESL files as strings; the `wesl` library links them
-before WebGPU creates the pipeline.
-
-**Shader linking is blocked with the tested `wesl` 0.7.31 release.** It rejects
-this package's `public` qualifiers. This example assumes an updated `wesl`
-with support for public functions.
+values. The `workgroup` npm package provides the shader modules as bundles for
+the `wesl` linker, plus the [TypeScript helpers](typescript-helpers.md). Vite
+loads the application's own shader as a string.
 
 ## Project files
 
@@ -15,18 +12,13 @@ In a new application directory, install the dependencies:
 
 ```sh
 npm init -y
-npm install wesl
+npm install workgroup wesl
 npm install --save-dev vite typescript @webgpu/types
 ```
 
-The `wesl` command above installs the registry's default version; the recorded
-compatibility result applies specifically to 0.7.31. Check support for the
-package's syntax in the version you use.
-
-Copy this repository's `shaders/` directory to `vendor/workgroup/`, preserving
-all subdirectories. Keep that directory separate from your application's
-`shaders/main.wesl`. When updating the dependency, replace the whole vendor
-directory so its modules come from one revision.
+The book's examples are tested with `wesl` 0.7.31. That version does not
+accept the `public` and `private` keywords in your own shaders, so use plain
+`import` there. The modules in the `workgroup` package already omit them.
 
 Create `index.html`:
 
@@ -60,17 +52,20 @@ Create `tsconfig.json`:
 }
 ```
 
+`@webgpu/types` declares the `GPUBufferUsage` and `GPUMapMode` flags that the
+application uses. Recent TypeScript `DOM` libraries declare the other WebGPU
+types too; `skipLibCheck` hides the resulting duplicate declarations.
+
 For plain JavaScript, name the application file `main.js`, update the HTML
-script path, and remove the `<string>` type argument from `import.meta.glob`.
-The rest of the application code is also JavaScript.
+script path, and leave out the type annotations. The rest of the application
+code is also JavaScript.
 
 ## The shader
 
 Save this as `shaders/main.wesl`:
 
 ```wesl
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 
 @group(0) @binding(0) var<storage, read_write> output: array<u32>;
 
@@ -90,44 +85,33 @@ index before writing. No scratch buffers or optional shader features are used.
 
 ## The application
 
-Save this as `main.ts`. The source map keeps each vendor module's path intact
-so imports such as `workgroup::context` resolve correctly. The library is
-passed to the linker's `libs` option.
+Save this as `main.ts`. The `workgroup/context` import is the shader bundle
+for `workgroup::context`; pass it to the linker's `libs` option. Bundles
+for other modules, such as `workgroup/scratch`, bring along the modules they
+import.
 
-After linking, the program creates a pipeline, binds an output buffer,
-dispatches eight workgroups, and copies the results to a mappable buffer.
-The `link()` call is where the tested linker version fails.
+After linking, the program creates a pipeline with the constants from
+`WorkgroupConfig`, binds an output buffer, dispatches eight workgroups, and
+copies the results to a mappable buffer.
 
 ```ts
 import { createShaderModule, link } from "wesl";
+import { WorkgroupConfig } from "workgroup";
+import context from "workgroup/context";
 import mainSource from "./shaders/main.wesl?raw";
 
-// Preserve paths relative to the shader package root, excluding its tests.
-const sources = import.meta.glob<string>(
-  ["./vendor/workgroup/**/*.wesl", "!./vendor/workgroup/**/*.test.wesl"],
-  { query: "?raw", import: "default", eager: true },
-);
-const workgroup = {
-  name: "workgroup",
-  edition: "2026_pre",
-  modules: Object.fromEntries(
-    Object.entries(sources).map(([path, source]) => [
-      path.replace("./vendor/workgroup/", "./"),
-      source,
-    ]),
-  ),
-};
+const config = WorkgroupConfig.linear(128);
 
-const WORKGROUP_SIZE = 128;
 async function run(elementCount = 1_000) {
   if (!navigator.gpu) throw new Error("WebGPU is unavailable in this browser");
   const adapter = await navigator.gpu.requestAdapter();
   if (!adapter) throw new Error("No WebGPU adapter is available");
   const device = await adapter.requestDevice();
 
+  const workgroupSize = config.total();
   if (
-    WORKGROUP_SIZE > device.limits.maxComputeWorkgroupSizeX ||
-    WORKGROUP_SIZE > device.limits.maxComputeInvocationsPerWorkgroup
+    workgroupSize > device.limits.maxComputeWorkgroupSizeX ||
+    workgroupSize > device.limits.maxComputeInvocationsPerWorkgroup
   ) {
     throw new Error("The device cannot run this workgroup size");
   }
@@ -135,7 +119,7 @@ async function run(elementCount = 1_000) {
   const linked = await link({
     weslSrc: { "main.wesl": mainSource },
     rootModuleName: "main",
-    libs: [workgroup],
+    libs: [context],
     conditions: { subgroups: false },
   });
   const module = createShaderModule(linked, device);
@@ -145,12 +129,12 @@ async function run(elementCount = 1_000) {
     compute: {
       module,
       entryPoint: "main",
-      constants: { WORKGROUP_SIZE },
+      constants: config.pipelineConstants(),
     },
   });
 
   if (elementCount === 0) return;
-  const workgroups = Math.ceil(elementCount / WORKGROUP_SIZE);
+  const workgroups = Math.ceil(elementCount / workgroupSize);
   const bytes = elementCount * Uint32Array.BYTES_PER_ELEMENT;
   if (
     workgroups > device.limits.maxComputeWorkgroupsPerDimension ||
@@ -204,49 +188,62 @@ Run `npx tsc` to check the TypeScript, then `npx vite` to serve the application.
 WebGPU needs a secure context such as localhost or HTTPS and a browser with
 WebGPU support.
 
-Once shader linking is supported, a successful run should log 1,000 values
-beginning with `0, 1, 2, 3, 4, 5, 6, 7`. The code checks every returned value.
-Mapping the readback buffer waits for the submitted copy; copying the mapped
-data before unmapping preserves it for JavaScript to use.
+A successful run logs 1,000 values beginning with `0, 1, 2, 3, 4, 5, 6, 7`.
+The code checks every returned value. Mapping the readback buffer waits for
+the submitted copy; copying the mapped data before unmapping preserves it for
+JavaScript to use.
 
 ## Pipeline constants
 
-Set workgroup size through the WebGPU pipeline's `compute.constants` property.
-The WESL linker's separate `constants` option supplies shader `const` values
-through a virtual library.
+`config.pipelineConstants()` returns an object for the pipeline's
+`compute.constants` property. The WESL linker's separate `constants` option
+does something else: it supplies shader `const` values through a virtual
+library.
 
-The example uses `WORKGROUP_SIZE` as its constant key, following the default
-JS naming behavior. Inspect `linked.dest` for the emitted name when using a
-different mangler or when names collide. WGSL produced by Rust's
-`EscapeMangler` uses different names even when loaded from JavaScript.
+The keys are the overrides' declared names, such as `WORKGROUP_SIZE`, which is
+what the linker emits by default. If your shader imports an override under
+another name (`WORKGROUP_SIZE as SIZE`), or another declaration has the same
+name, the linker renames it, for example to `WORKGROUP_SIZE0`. In those cases,
+inspect `linked.dest` and pass a function that returns the linked names:
+
+```ts
+const constants = config.pipelineConstants((modulePath, name) =>
+  name === "WORKGROUP_SIZE" ? "SIZE" : name,
+);
+```
+
+WGSL produced by Rust's `EscapeMangler` uses different names even when loaded
+from JavaScript.
 
 Create another pipeline to change the size, and use the same size when
 calculating dispatch counts. For an entry point with dimension overrides:
 
 ```ts
-const constants = { WORKGROUP_SIZE_X: 16, WORKGROUP_SIZE_Y: 8 };
+const config = WorkgroupConfig.dims(16, 8, 1);
+// { WORKGROUP_SIZE_X: 16, WORKGROUP_SIZE_Y: 8, WORKGROUP_SIZE_Z: 1 }
 ```
 
-Z defaults to one. Leave `WORKGROUP_SIZE` unset so the total derives to 128.
-The shader's attribute, indexing, and dispatch must match that shape; see
+The shader derives the total, 128, from the dimensions. The shader's
+attribute, indexing, and dispatch must match that shape; see
 [workgroup size and context](integration.md).
 
 ## A shader that uses scratch
 
-A scratch-using entry point can expose `SCRATCH_SIZE` or `ATOMIC_SCRATCH_SIZE`
-and set those pipeline constants too. Configure only buffers that survive
-linking. The index shader above uses neither buffer.
+A scratch-using entry point can set `SCRATCH_SIZE` or `ATOMIC_SCRATCH_SIZE`
+with `withScratchWords` and `withAtomicScratchWords`. Configure only buffers
+that survive linking. The index shader above uses neither buffer.
 
 Check all workgroup storage against
-`device.limits.maxComputeWorkgroupStorageSize`. Count each used buffer's array,
-rounded up to 16 bytes, plus 32 bytes of allocator state. Include the shader's
-other workgroup variables as well. [Shared scratch memory](scratch-memory.md)
-explains capacity and provides a complete exchange shader.
+`device.limits.maxComputeWorkgroupStorageSize`. `config.scratchStorageBytes()`
+and `config.atomicScratchStorageBytes()` give each used buffer's cost; add the
+shader's other workgroup variables, each rounded up to 16 bytes.
+[Shared scratch memory](scratch-memory.md) explains capacity and provides a
+complete exchange shader.
 
-That exchange needs an additional four-byte storage report buffer and exactly
-one workgroup. Give the report buffer `COPY_DST` and `COPY_SRC` usages, clear
-it before the pass, and copy it to a readback buffer afterward. Read it as a
-`u32`; a nonzero value means the attempt's output must be discarded. See
+That exchange needs a report buffer and exactly one workgroup.
+`ExhaustionReports` from `workgroup/webgpu` creates the report and readback
+buffers; see [readback in TypeScript](exhaustion.md#readback-in-typescript).
+A nonzero report means the attempt's output must be discarded. See
 [allocation failures and retries](exhaustion.md) before implementing a retry.
 
 ## Other integration options
@@ -256,6 +253,7 @@ The [WESL link API](https://js.wesl-lang.dev/interfaces/LinkParams) and
 loading. [Bundler integration](https://wesl-lang.dev/docs/Getting-Started-JavaScript)
 can move linking into the build.
 
-The optional `subgroups` flag is disabled here. Enabling subgroups, or using
-the scratch and arena functions, also requires the compiler and device support
-described in [toolchain support](compatibility.md).
+The optional `subgroups` flag is disabled here. `enableSubgroups` from
+`workgroup/webgpu` sets it from the device's features. Enabling subgroups, or
+using the scratch and arena functions, also requires the compiler and device
+support described in [toolchain support](compatibility.md).

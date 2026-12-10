@@ -480,7 +480,8 @@ public fn arena_free(
             let from_end = capacity - allocation.first;
             let end = from_end / block_words;
             let count = allocation.length / block_words;
-            let whole_blocks = from_end % block_words == 0u && allocation.length % block_words == 0u;
+            let whole_blocks = from_end % block_words == 0u
+                && allocation.length % block_words == 0u;
 
             if whole_blocks && count <= end && end <= ARENA_POOL_MAX_BLOCKS {
                 // Build the updated bitmap, but apply it only if every block is in use.

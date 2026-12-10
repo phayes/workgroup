@@ -30,7 +30,8 @@ at zero. The [Rust](rust-applications.md) and
 with several workgroups.
 
 Use `public import` for overrides you want to expose from the entry-point
-module. Functions in library modules can use ordinary imports.
+module. Functions in library modules can use ordinary imports. The JavaScript
+`wesl` linker does not accept `public`; use plain `import` there.
 
 ## Two- and three-dimensional workgroups
 
@@ -88,9 +89,19 @@ Pass `&constants` to `wgpu::PipelineCompilationOptions::constants`, as in the
 [complete Rust example](rust-applications.md). For the shaped entry point,
 use `WorkgroupConfig::dims(16, 8, 1)` to supply X, Y, and Z.
 
-In WebGPU, pass the linked names through `compute.constants`. The JS example
-uses `{ WORKGROUP_SIZE: 128 }`; see its
-[override-name notes](js-ts-applications.md#pipeline-constants).
+In TypeScript, `WorkgroupConfig` from the `workgroup` npm package returns an
+object for WebGPU's `compute.constants`:
+
+```ts
+import { WorkgroupConfig } from "workgroup";
+
+const constants = WorkgroupConfig.linear(128).pipelineConstants();
+// { WORKGROUP_SIZE: 128 }
+```
+
+Its keys are the names the JavaScript linker emits by default; see the
+[override-name notes](js-ts-applications.md#pipeline-constants) for imports
+that rename them.
 
 Only supply constants that exist in the linked shader. For example, an unused
 scratch buffer and its capacity override can disappear during linking. Never

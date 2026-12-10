@@ -183,7 +183,10 @@ Add any workgroup variables declared by your application or other libraries,
 rounding each variable up to 16 bytes. Unused buffers are removed during
 linking. The Rust helpers `scratch_storage_bytes` and
 `atomic_scratch_storage_bytes` calculate the scratch portion; see
-[workgroup storage](host-api.md#workgroup-storage) for an example.
+[workgroup storage](host-api.md#workgroup-storage) for an example. The
+TypeScript equivalents are `scratchStorageBytes` and
+`atomicScratchStorageBytes`; see
+[TypeScript helpers](typescript-helpers.md#workgroup-storage).
 
 A larger capacity requires a new pipeline and must still fit the device's
 workgroup-storage limit. If you need the same stack-and-pool allocator for an
