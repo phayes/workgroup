@@ -1,4 +1,4 @@
-# Host Example: JavaScript
+# Host Example: TypeScript
 
 This chapter shows the browser equivalent of the [Rust example](rust-applications.md):
 a shader writes `0` through `999`, and the application reads and checks the
@@ -15,10 +15,6 @@ npm init -y
 npm install workgroup wesl
 npm install --save-dev vite typescript @webgpu/types
 ```
-
-The book's examples are tested with `wesl` 0.7.31. That version does not
-accept the `public` and `private` keywords in your own shaders, so use plain
-`import` there. The modules in the `workgroup` package already omit them.
 
 Create `index.html`:
 

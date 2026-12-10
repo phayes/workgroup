@@ -13,7 +13,7 @@
 # Host Examples
 
 - [Host Example: Rust](rust-applications.md)
-- [Host Example: JavaScript](js-ts-applications.md)
+- [Host Example: TypeScript](js-ts-applications.md)
 
 # Reference
 
