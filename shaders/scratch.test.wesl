@@ -8,7 +8,6 @@ import workgroup::scratch::{
     atomic_scratch_acquire,
     atomic_scratch_max_missing,
     atomic_scratch_pool_acquire,
-    atomic_scratch_pool_release,
     atomic_scratch_pool_try_acquire,
     atomic_scratch_release,
     atomic_scratch_try_acquire,
@@ -16,7 +15,6 @@ import workgroup::scratch::{
     scratch_acquire,
     scratch_max_missing,
     scratch_pool_acquire,
-    scratch_pool_release,
     scratch_pool_try_acquire,
     scratch_release,
     scratch_try_acquire
@@ -131,10 +129,10 @@ fn test_pool_try_acquire_claims_like_pool_acquire_and_records_no_shortfall(
     let recorded = scratch_max_missing(ctx);
     let atomic_recorded = atomic_scratch_max_missing(ctx);
     if allocation_ok(atomic_pooled) {
-        atomic_scratch_pool_release(atomic_pooled, ctx);
+        atomic_scratch_release(atomic_pooled, ctx);
     }
     if allocation_ok(pooled) {
-        scratch_pool_release(pooled, ctx);
+        scratch_release(pooled, ctx);
     }
     if allocation_ok(stack) {
         scratch_release(stack, ctx);
@@ -179,10 +177,10 @@ fn test_scratch_pool_ends_share_each_buffer(ctx: WorkgroupContext) -> array<u32,
         scratch_release(stack, ctx);
     }
     if allocation_ok(atomic_pooled) {
-        atomic_scratch_pool_release(atomic_pooled, ctx);
+        atomic_scratch_release(atomic_pooled, ctx);
     }
     if allocation_ok(pooled) {
-        scratch_pool_release(pooled, ctx);
+        scratch_release(pooled, ctx);
     }
     let whole = scratch_acquire(20u, ctx);
     if allocation_ok(whole) {
@@ -218,13 +216,13 @@ fn test_scratch_allocations_report_their_reserved_length(ctx: WorkgroupContext) 
     let failed = scratch_acquire(21u, ctx);
     let atomic_failed = atomic_scratch_pool_acquire(0u, ctx);
     if allocation_ok(atomic_pooled) {
-        atomic_scratch_pool_release(atomic_pooled, ctx);
+        atomic_scratch_release(atomic_pooled, ctx);
     }
     if allocation_ok(atomic_stack) {
         atomic_scratch_release(atomic_stack, ctx);
     }
     if allocation_ok(pooled) {
-        scratch_pool_release(pooled, ctx);
+        scratch_release(pooled, ctx);
     }
     if allocation_ok(stack) {
         scratch_release(stack, ctx);
@@ -248,5 +246,40 @@ fn test_scratch_allocations_report_their_reserved_length(ctx: WorkgroupContext) 
             atomic_failed.length,
             whole.length,
             atomic_whole.length,
+        );
+}
+
+// Each buffer uses one function to release both stack and pool allocations.
+// Successful releases return true; a failed allocation and immediate repeat
+// releases return false.
+@expects(array<u32, 8>(0u, 1u, 0u, 1u, 0u, 1u, 0u, 1u))
+@pipeline_override(SCRATCH_SIZE, 20u)
+@pipeline_override(SCRATCH_POOL_BLOCK_WORDS, 5u)
+@pipeline_override(ATOMIC_SCRATCH_SIZE, 130u)
+fn test_scratch_release_serves_both_ends_and_rejects_bad_requests(
+    ctx: WorkgroupContext,
+) -> array<u32, 8> {
+    let stack = scratch_acquire(10u, ctx);
+    let pooled = scratch_pool_acquire(6u, ctx);
+    let atomic_stack = atomic_scratch_acquire(3u, ctx);
+    let atomic_pooled = atomic_scratch_pool_acquire(4u, ctx);
+    let failed = scratch_try_acquire(21u, ctx);
+    let failed_released = scratch_release(failed, ctx);
+    let pool_released = scratch_release(pooled, ctx);
+    let pool_again = scratch_release(pooled, ctx);
+    let stack_released = scratch_release(stack, ctx);
+    let stack_again = scratch_release(stack, ctx);
+    let atomic_pool_released = atomic_scratch_release(atomic_pooled, ctx);
+    let atomic_pool_again = atomic_scratch_release(atomic_pooled, ctx);
+    let atomic_stack_released = atomic_scratch_release(atomic_stack, ctx);
+    return array<u32, 8>(
+            u32(failed_released),
+            u32(pool_released),
+            u32(pool_again),
+            u32(stack_released),
+            u32(stack_again),
+            u32(atomic_pool_released),
+            u32(atomic_pool_again),
+            u32(atomic_stack_released),
         );
 }

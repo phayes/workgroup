@@ -1,13 +1,13 @@
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::arena::{
     ARENA_EXHAUSTED,
+    Allocation,
     Arena,
     allocation_ok,
     arena_acquire,
     arena_init,
     arena_max_missing,
     arena_pool_acquire,
-    arena_pool_release,
     arena_pool_try_acquire,
     arena_release,
     arena_try_acquire
@@ -213,11 +213,11 @@ fn test_arena_pool_release_frees_the_whole_rounded_allocation(ctx: WorkgroupCont
         workgroupBarrier();
         let next = (ctx.index + 1u) % rounded.length;
         result.y = words[rounded.first + next] == 40u + next;
-        arena_pool_release(&arena, rounded, ctx);
+        arena_release(&arena, rounded, ctx);
         let again = arena_pool_acquire(&arena, 2u * WORKGROUP_SIZE, ctx);
         result.z = again.first == 0u && again.length == 2u * WORKGROUP_SIZE;
         if allocation_ok(again) {
-            arena_pool_release(&arena, again, ctx);
+            arena_release(&arena, again, ctx);
         }
         let whole = arena_acquire(&arena, 2u * WORKGROUP_SIZE, ctx);
         result.w = whole.first == 0u;
@@ -288,7 +288,7 @@ fn test_arena_pool_places_runs_from_the_top_and_reuses_holes(
     let one_block = arena_pool_acquire(&arena, 4u, ctx);
     let single = arena_pool_acquire(&arena, 1u, ctx);
     // Release out of order: the first claim's blocks become a hole.
-    arena_pool_release(&arena, two_blocks, ctx);
+    arena_release(&arena, two_blocks, ctx);
     let refill = arena_pool_acquire(&arena, 8u, ctx);
     // Three blocks only fit past the claims, in blocks 4 to 6.
     let beyond = arena_pool_acquire(&arena, 9u, ctx);
@@ -310,7 +310,7 @@ fn test_arena_pool_edge_release_returns_space_to_the_stack(ctx: WorkgroupContext
     let edge = arena_pool_acquire(&arena, 4u, ctx);
     // The stack can reach only the 8 elements below the pool.
     let too_big = arena_acquire(&arena, 9u, ctx);
-    arena_pool_release(&arena, edge, ctx);
+    arena_release(&arena, edge, ctx);
     let stack = arena_acquire(&arena, 12u, ctx);
     // Block 0 is in use and the stack covers blocks 1 to 3.
     let blocked = arena_pool_acquire(&arena, 1u, ctx);
@@ -318,7 +318,7 @@ fn test_arena_pool_edge_release_returns_space_to_the_stack(ctx: WorkgroupContext
     if allocation_ok(stack) {
         arena_release(&arena, stack, ctx);
     }
-    arena_pool_release(&arena, low, ctx);
+    arena_release(&arena, low, ctx);
     let whole = arena_acquire(&arena, 16u, ctx);
     return array<u32, 7>(
             low.first,
@@ -364,16 +364,16 @@ fn test_arena_pool_bitmap_spans_both_words_and_all_64_blocks(
     // Blocks 33 to 63 fill the bitmap, including block 63.
     let high = arena_pool_acquire(&arena, 31u, ctx);
     let full = arena_pool_acquire(&arena, 1u, ctx);
-    arena_pool_release(&arena, straddle, ctx);
+    arena_release(&arena, straddle, ctx);
     let again = arena_pool_acquire(&arena, 2u, ctx);
     // Releasing the highest blocks leaves blocks 0 to 32 in use.
-    arena_pool_release(&arena, high, ctx);
+    arena_release(&arena, high, ctx);
     let stack = arena_acquire(&arena, 31u, ctx);
     if allocation_ok(stack) {
         arena_release(&arena, stack, ctx);
     }
-    arena_pool_release(&arena, again, ctx);
-    arena_pool_release(&arena, low, ctx);
+    arena_release(&arena, again, ctx);
+    arena_release(&arena, low, ctx);
     let whole = arena_acquire(&arena, 64u, ctx);
     return array<u32, 7>(
             low.first,
@@ -394,8 +394,8 @@ fn test_arena_pool_shortfall_counts_the_longest_free_run(ctx: WorkgroupContext) 
     let c = arena_pool_acquire(&arena, 4u, ctx);
     let stack = arena_acquire(&arena, 4u, ctx);
     // Blocks 0 and 2 are separated free blocks; block 3 lies under the stack.
-    arena_pool_release(&arena, a, ctx);
-    arena_pool_release(&arena, c, ctx);
+    arena_release(&arena, a, ctx);
+    arena_release(&arena, c, ctx);
     let split = arena_pool_acquire(&arena, 8u, ctx);
     return array<u32, 6>(
             a.first,
@@ -493,10 +493,112 @@ fn test_arena_pool_claim_and_parent_stack_claim_keep_their_data(
             arena_release(&arena, parent, ctx);
             let full = arena_acquire(&arena, WORKGROUP_SIZE + 1u, ctx);
             result.z = full.first == ARENA_EXHAUSTED && words[pooled.first + next] == 500u + next;
-            arena_pool_release(&arena, pooled, ctx);
+            arena_release(&arena, pooled, ctx);
             let whole = arena_acquire(&arena, 2u * WORKGROUP_SIZE, ctx);
             result.w = whole.first == 0u;
         }
     }
     return result;
+}
+
+// The same function releases pool and stack allocations, returning true for
+// each release and making the full arena available again.
+@expects(array<u32, 6>(1u, 1u, 0u, 16u, 1u, 0u))
+fn test_arena_release_serves_both_ends_and_reports_success(ctx: WorkgroupContext) -> array<u32, 6> {
+    arena_init(&arena, 16u, 4u, ctx);
+    let stack = arena_acquire(&arena, 4u, ctx);
+    let pooled = arena_pool_acquire(&arena, 5u, ctx);
+    let pool_released = arena_release(&arena, pooled, ctx);
+    let stack_released = arena_release(&arena, stack, ctx);
+    let whole = arena_acquire(&arena, 16u, ctx);
+    let whole_released = arena_release(&arena, whole, ctx);
+    return array<u32, 6>(
+            u32(pool_released),
+            u32(stack_released),
+            whole.first,
+            whole.length,
+            u32(whole_released),
+            arena_max_missing(&arena, ctx),
+        );
+}
+
+// Failed allocations, out-of-order stack releases, a region shortened below
+// the stack top, and repeated releases return false without freeing space.
+// The original allocations can still be released in the correct order.
+@expects(array<u32, 8>(0u, 0u, 0u, 1u, 0u, 1u, 0u, 0u))
+fn test_arena_release_rejects_bad_stack_requests(ctx: WorkgroupContext) -> array<u32, 8> {
+    // Disable the pool to test stack releases on their own.
+    arena_init(&arena, 16u, 0u, ctx);
+    let older = arena_acquire(&arena, 4u, ctx);
+    let newer = arena_acquire(&arena, 4u, ctx);
+    let failed = arena_try_acquire(&arena, 100u, ctx);
+    let failed_released = arena_release(&arena, failed, ctx);
+    let out_of_order = arena_release(&arena, older, ctx);
+    let resized = arena_release(&arena, Allocation(newer.first, newer.length - 1u), ctx);
+    let newer_released = arena_release(&arena, newer, ctx);
+    let newer_again = arena_release(&arena, newer, ctx);
+    let older_released = arena_release(&arena, older, ctx);
+    let older_again = arena_release(&arena, older, ctx);
+    let whole = arena_acquire(&arena, 16u, ctx);
+    return array<u32, 8>(
+            u32(failed_released),
+            u32(out_of_order),
+            u32(resized),
+            u32(newer_released),
+            u32(newer_again),
+            u32(older_released),
+            u32(older_again),
+            whole.first,
+        );
+}
+
+// Reject failed allocations, regions that start or end partway through a
+// block, regions beyond the array, repeated releases, and regions containing
+// free blocks. None of these requests should free any allocated blocks.
+@expects(array<u32, 9>(0u, 0u, 0u, 0u, 1u, 0u, 0u, 1u, 0u))
+fn test_arena_release_rejects_bad_pool_requests(ctx: WorkgroupContext) -> array<u32, 9> {
+    // Use four-element blocks and reserve the first four elements for the stack.
+    arena_init(&arena, 16u, 4u, ctx);
+    let stack = arena_acquire(&arena, 4u, ctx);
+    let one_block = arena_pool_acquire(&arena, 4u, ctx);
+    let two_blocks = arena_pool_acquire(&arena, 8u, ctx);
+    let failed = arena_pool_try_acquire(&arena, 100u, ctx);
+    let failed_released = arena_release(&arena, failed, ctx);
+    let misaligned = arena_release(&arena, Allocation(two_blocks.first + 1u, 4u), ctx);
+    let resized = arena_release(&arena, Allocation(two_blocks.first, 7u), ctx);
+    let past_end = arena_release(&arena, Allocation(one_block.first, 8u), ctx);
+    let one_released = arena_release(&arena, one_block, ctx);
+    let one_again = arena_release(&arena, one_block, ctx);
+    // Block 0 is free, but blocks 1 and 2 are still allocated. Rejecting a
+    // release spanning all three must leave blocks 1 and 2 allocated.
+    let partly_free = arena_release(&arena, Allocation(two_blocks.first, 12u), ctx);
+    let two_released = arena_release(&arena, two_blocks, ctx);
+    arena_release(&arena, stack, ctx);
+    let whole = arena_acquire(&arena, 16u, ctx);
+    return array<u32, 9>(
+            u32(failed_released),
+            u32(misaligned),
+            u32(resized),
+            u32(past_end),
+            u32(one_released),
+            u32(one_again),
+            u32(partly_free),
+            u32(two_released),
+            whole.first,
+        );
+}
+
+// Reject a region outside the pool's 64-block limit without disturbing
+// the blocks that are still allocated.
+@expects(vec4u(47u, 0u, 1u, 0u))
+fn test_arena_release_rejects_regions_beyond_the_pool_limit(ctx: WorkgroupContext) -> vec4u {
+    // With one element per block, only the last 64 of 80 elements belong to the pool.
+    arena_init(&arena, 80u, 1u, ctx);
+    // Reserve blocks 0 through 32. Element 15 falls just outside the pool:
+    // it would be block 64, but valid block numbers are 0 through 63.
+    let held = arena_pool_acquire(&arena, 33u, ctx);
+    let beyond = arena_release(&arena, Allocation(15u, 1u), ctx);
+    let held_released = arena_release(&arena, held, ctx);
+    let whole = arena_acquire(&arena, 80u, ctx);
+    return vec4u(held.first, u32(beyond), u32(held_released), whole.first);
 }

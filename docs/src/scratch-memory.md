@@ -115,9 +115,11 @@ released in reverse order, so they suit temporary work inside one operation.
 When a region must stay live while other regions come and go, for example a
 collection kept across several algorithm steps, take it from the **pool end**.
 `scratch_pool_acquire` and `atomic_scratch_pool_acquire` claim space
-that grows down from the buffer's last word, and the matching
-`scratch_pool_release` and `atomic_scratch_pool_release` can release it in any
-order. Pass the release the allocation that acquire returned. A pool
+that grows down from the buffer's last word, and the same `scratch_release`
+and `atomic_scratch_release` used for stack regions can release it in any
+order. Pass the release the allocation that acquire returned. It returns
+`false`, and releases nothing, if it detects an allocation it cannot release,
+such as a failed one or one that was already released. A pool
 allocation's `length` can be larger than the length you asked for, because
 requests round up to whole blocks; you may use all of it.
 

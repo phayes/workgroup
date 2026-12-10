@@ -95,10 +95,12 @@
 //! - Use barriers when sharing data between invocations, both before reading
 //!   another invocation's writes and before overwriting words it may still
 //!   read.
-//! - After all accesses finish, pass the returned `Allocation` to the
-//!   matching release function exactly once. Release stack regions most
-//!   recent first; release pool regions in any order. Never release a failed
-//!   allocation.
+//! - After all accesses finish, release each allocation once by passing its
+//!   unchanged `Allocation` to the buffer's release function:
+//!   [`scratch_release`](#scratch_release) or
+//!   [`atomic_scratch_release`](#atomic_scratch_release). Each handles both
+//!   stack and pool regions. Release stack regions most recent first and
+//!   pool regions in any order.
 //!
 //! A region can stay allocated across library calls. You may let a helper use
 //! all or part of it, but the helper must finish before you release it. The
@@ -114,8 +116,8 @@
 //! request or one that cannot fit returns a failed allocation with zero
 //! length. Check
 //! `allocation_ok(allocation)` from `workgroup::arena` before using the
-//! result. Never access memory through a failed allocation or pass it to
-//! release.
+//! result. A failed allocation reserves no words, so it must not be used to
+//! read or write the buffer.
 //!
 //! A failed nonzero request records a shortfall in words. A stack request for
 //! 96 words with only 32 available records 64 missing words. A pool request
@@ -147,10 +149,9 @@ import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::arena::Arena;
 import workgroup::arena::{
     Allocation,
+    arena_free,
     arena_max_missing,
     arena_pool_claim,
-    arena_pool_free,
-    arena_release,
     arena_report_exhaustion,
     arena_stack_claim
 };
@@ -244,24 +245,21 @@ public fn scratch_try_acquire(length: u32, ctx: WorkgroupContext) -> Allocation 
         );
 }
 
-/// Releases the most recent live stack allocation in `scratch`. Release all
-/// later stack allocations first. Earlier stack regions and pool regions
-/// remain live.
+/// Releases a stack or pool allocation in `scratch`. Returns `true` on
+/// success, or `false` if a release check fails, leaving the buffer's
+/// allocations unchanged.
 ///
-/// Pass the successful `Allocation` returned by
-/// [`scratch_acquire`](#scratch_acquire) or `scratch_try_acquire`. All
-/// invocations must finish accessing the region first. Release it exactly
-/// once; never pass a failed allocation.
+/// Pass the unchanged allocation returned by a `scratch` acquire function
+/// and follow the [participation and lifetime rules](#participation-and-memory-lifetime).
+/// See [`arena_release`](arena.md#arena_release) for the release checks and
+/// the invalid allocations they cannot detect.
 ///
-/// Follow the [participation rules](#participation-and-memory-lifetime): all
-/// invocations call in uniform control flow with the same allocation, passing
-/// their own entry-point `ctx` unchanged.
-///
-/// Uses two workgroup barriers so the region can be reused safely and preserves
-/// its contents. The caller must enforce ownership and release order and
-/// synchronize storage-buffer accesses separately.
-public fn scratch_release(allocation: Allocation, ctx: WorkgroupContext) {
-    arena_release(&scratch_arena, allocation, ctx);
+/// Uses two workgroup barriers before the space can be reused and preserves
+/// the buffer contents. Every invocation receives the same boolean result,
+/// which may guard collective calls. Synchronize storage-buffer accesses
+/// separately.
+public fn scratch_release(allocation: Allocation, ctx: WorkgroupContext) -> bool {
+    return arena_free(&scratch_arena, SCRATCH_SIZE, SCRATCH_POOL_BLOCK_WORDS, allocation, ctx);
 }
 
 /// Reserves contiguous words at the pool end of `scratch` and returns an
@@ -278,8 +276,8 @@ public fn scratch_release(allocation: Allocation, ctx: WorkgroupContext) {
 /// invocations call in uniform control flow with the same length, passing
 /// their own entry-point `ctx` unchanged.
 ///
-/// Uses two workgroup barriers. Pass a successful allocation to
-/// [`scratch_pool_release`](#scratch_pool_release) in any order.
+/// Uses two workgroup barriers. Release the returned allocation with
+/// [`scratch_release`](#scratch_release).
 public fn scratch_pool_acquire(length: u32, ctx: WorkgroupContext) -> Allocation {
     return arena_pool_claim(
             &scratch_arena,
@@ -306,8 +304,8 @@ public fn scratch_pool_acquire(length: u32, ctx: WorkgroupContext) -> Allocation
 /// invocations call in uniform control flow with the same length, passing
 /// their own entry-point `ctx` unchanged.
 ///
-/// Uses two workgroup barriers. Pass a successful allocation to
-/// [`scratch_pool_release`](#scratch_pool_release) in any order.
+/// Uses two workgroup barriers. Release the returned allocation with
+/// [`scratch_release`](#scratch_release).
 public fn scratch_pool_try_acquire(length: u32, ctx: WorkgroupContext) -> Allocation {
     return arena_pool_claim(
             &scratch_arena,
@@ -317,27 +315,6 @@ public fn scratch_pool_try_acquire(length: u32, ctx: WorkgroupContext) -> Alloca
             false,
             ctx,
         );
-}
-
-/// Releases all blocks reserved by a live pool allocation in `scratch`. Pool
-/// allocations may be released in any order. Other regions remain live, and
-/// freed blocks next to the stack become available to it again.
-///
-/// Pass the successful `Allocation` returned by
-/// [`scratch_pool_acquire`](#scratch_pool_acquire) or
-/// `scratch_pool_try_acquire`. All invocations
-/// must finish accessing the region first. Release it exactly once; never
-/// pass a failed allocation.
-///
-/// Follow the [participation rules](#participation-and-memory-lifetime): all
-/// invocations call in uniform control flow with the same allocation, passing
-/// their own entry-point `ctx` unchanged.
-///
-/// Uses two workgroup barriers so the region can be reused safely and preserves
-/// its contents. The caller must enforce ownership and synchronize
-/// storage-buffer accesses separately.
-public fn scratch_pool_release(allocation: Allocation, ctx: WorkgroupContext) {
-    arena_pool_free(&scratch_arena, SCRATCH_SIZE, SCRATCH_POOL_BLOCK_WORDS, allocation, ctx);
 }
 
 /// Returns the largest allocation shortfall for `scratch`, in four-byte
@@ -432,25 +409,27 @@ public fn atomic_scratch_try_acquire(length: u32, ctx: WorkgroupContext) -> Allo
         );
 }
 
-/// Releases the most recent live stack allocation in `atomic_scratch`.
-/// Release all later stack allocations first. Earlier stack regions and pool
-/// regions remain live.
+/// Releases a stack or pool allocation in `atomic_scratch`. Returns `true` on
+/// success, or `false` if a release check fails, leaving the buffer's
+/// allocations unchanged.
 ///
-/// Pass the successful `Allocation` returned by
-/// [`atomic_scratch_acquire`](#atomic_scratch_acquire) or
-/// `atomic_scratch_try_acquire`. All invocations
-/// must finish accessing the region first. Release it exactly once; never
-/// pass a failed allocation.
+/// Pass the unchanged allocation returned by an `atomic_scratch` acquire function
+/// and follow the [participation and lifetime rules](#participation-and-memory-lifetime).
+/// See [`arena_release`](arena.md#arena_release) for the release checks and
+/// the invalid allocations they cannot detect.
 ///
-/// Follow the [participation rules](#participation-and-memory-lifetime): all
-/// invocations call in uniform control flow with the same allocation, passing
-/// their own entry-point `ctx` unchanged.
-///
-/// Uses two workgroup barriers so the region can be reused safely and preserves
-/// its contents. The caller must enforce ownership and release order and
-/// synchronize storage-buffer accesses separately.
-public fn atomic_scratch_release(allocation: Allocation, ctx: WorkgroupContext) {
-    arena_release(&atomic_scratch_arena, allocation, ctx);
+/// Uses two workgroup barriers before the space can be reused and preserves
+/// the buffer contents. Every invocation receives the same boolean result,
+/// which may guard collective calls. Synchronize storage-buffer accesses
+/// separately.
+public fn atomic_scratch_release(allocation: Allocation, ctx: WorkgroupContext) -> bool {
+    return arena_free(
+            &atomic_scratch_arena,
+            ATOMIC_SCRATCH_SIZE,
+            ATOMIC_SCRATCH_POOL_BLOCK_WORDS,
+            allocation,
+            ctx,
+        );
 }
 
 /// Reserves contiguous words at the pool end of `atomic_scratch` and returns
@@ -468,9 +447,8 @@ public fn atomic_scratch_release(allocation: Allocation, ctx: WorkgroupContext) 
 /// invocations call in uniform control flow with the same length, passing
 /// their own entry-point `ctx` unchanged.
 ///
-/// Uses two workgroup barriers. Pass a successful allocation to
-/// [`atomic_scratch_pool_release`](#atomic_scratch_pool_release) in any
-/// order.
+/// Uses two workgroup barriers. Release the returned allocation with
+/// [`atomic_scratch_release`](#atomic_scratch_release).
 public fn atomic_scratch_pool_acquire(length: u32, ctx: WorkgroupContext) -> Allocation {
     return arena_pool_claim(
             &atomic_scratch_arena,
@@ -499,9 +477,8 @@ public fn atomic_scratch_pool_acquire(length: u32, ctx: WorkgroupContext) -> All
 /// invocations call in uniform control flow with the same length, passing
 /// their own entry-point `ctx` unchanged.
 ///
-/// Uses two workgroup barriers. Pass a successful allocation to
-/// [`atomic_scratch_pool_release`](#atomic_scratch_pool_release) in any
-/// order.
+/// Uses two workgroup barriers. Release the returned allocation with
+/// [`atomic_scratch_release`](#atomic_scratch_release).
 public fn atomic_scratch_pool_try_acquire(length: u32, ctx: WorkgroupContext) -> Allocation {
     return arena_pool_claim(
             &atomic_scratch_arena,
@@ -511,34 +488,6 @@ public fn atomic_scratch_pool_try_acquire(length: u32, ctx: WorkgroupContext) ->
             false,
             ctx,
         );
-}
-
-/// Releases all blocks reserved by a live pool allocation in
-/// `atomic_scratch`. Pool allocations may be released in any order. Other
-/// regions remain live, and freed blocks next to the stack become available
-/// to it again.
-///
-/// Pass the successful `Allocation` returned by
-/// [`atomic_scratch_pool_acquire`](#atomic_scratch_pool_acquire) or
-/// `atomic_scratch_pool_try_acquire`. All
-/// invocations must finish accessing the region first. Release it exactly
-/// once; never pass a failed allocation.
-///
-/// Follow the [participation rules](#participation-and-memory-lifetime): all
-/// invocations call in uniform control flow with the same allocation, passing
-/// their own entry-point `ctx` unchanged.
-///
-/// Uses two workgroup barriers so the region can be reused safely and preserves
-/// its contents. The caller must enforce ownership and synchronize
-/// storage-buffer accesses separately.
-public fn atomic_scratch_pool_release(allocation: Allocation, ctx: WorkgroupContext) {
-    arena_pool_free(
-        &atomic_scratch_arena,
-        ATOMIC_SCRATCH_SIZE,
-        ATOMIC_SCRATCH_POOL_BLOCK_WORDS,
-        allocation,
-        ctx,
-    );
 }
 
 /// Returns the largest allocation shortfall for `atomic_scratch`, in four-byte

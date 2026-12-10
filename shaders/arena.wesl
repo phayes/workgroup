@@ -47,15 +47,19 @@
 //! Initialize each acquired element before reading it, and use barriers when
 //! exchanging data between invocations.
 //!
-//! Once all invocations and any helpers have finished using the region, pass
-//! the returned `Allocation` to the matching release function exactly once. After release, no one may access the region through
-//! that allocation, a copy, or an offset into it: the space may be reused.
-//! Never release a failed allocation.
+//! After all invocations and helpers finish using a region, pass its original
+//! `Allocation` to `arena_release`. This releases either a stack or pool
+//! allocation. Release each allocation once. Afterward, do not use it, a copy,
+//! or an offset into it to access the array: another allocation may reuse the space.
 //!
-//! Release synchronizes workgroup memory before reuse. Synchronize storage-buffer
-//! writes separately. The caller is responsible for enforcing release order and
-//! restricting accesses to live regions. An arena shares each allocation among
-//! all invocations in one workgroup.
+//! Release returns `true` on success. If a release check fails, it returns
+//! `false` without changing which regions are allocated. See
+//! [`arena_release`](#arena_release) for the checks and their limits.
+//!
+//! Release uses workgroup barriers to let all invocations finish accessing
+//! workgroup memory before the space is reused. Synchronize storage-buffer
+//! accesses separately. Each allocation is shared by the whole workgroup;
+//! callers must ensure it is used only while it remains allocated.
 //!
 //! ### Stack allocation
 //!
@@ -102,7 +106,7 @@
 //!
 //! The pool suits regions whose lifetimes do not follow stack order. For example,
 //! two collections may share an arena while either one can be destroyed first.
-//! `arena_pool_acquire` reserves a region; `arena_pool_release` releases it.
+//! Use `arena_pool_acquire` to reserve a region and `arena_release` to release it.
 //!
 //! - Requests round up to whole blocks of `block_words` elements, as set by
 //!   `arena_init`. For example, requesting 5 elements with a block size of 4
@@ -113,10 +117,9 @@
 //! - Blocks are numbered from the buffer's end: block `0` holds its last
 //!   `block_words` elements. Allocation chooses the lowest-numbered free run
 //!   that fits above the stack.
-//! - Pass the returned `Allocation` to `arena_pool_release`. Pool
-//!   allocations may be released in any order, independently of stack
-//!   allocations. Freed blocks next to the stack become available to it
-//!   again.
+//! - Release pool allocations in any order with `arena_release`, independently
+//!   of stack allocations. Freed blocks next to the stack become available
+//!   to it again.
 //!
 //! The following example demonstrates out-of-order release: `older` is released
 //! while `newer` stays live, and `reused` occupies the freed space. The output
@@ -128,7 +131,7 @@
 //! public import workgroup::context::WORKGROUP_SIZE;
 //! import workgroup::context::WorkgroupContext;
 //! import workgroup::arena::{
-//!     Arena, allocation_ok, arena_init, arena_pool_acquire, arena_pool_release,
+//!     Arena, allocation_ok, arena_init, arena_pool_acquire, arena_release,
 //! };
 //!
 //! var<workgroup> arena: Arena;
@@ -143,7 +146,7 @@
 //!         let newer = arena_pool_acquire(&arena, WORKGROUP_SIZE, ctx);
 //!         if allocation_ok(newer) {
 //!             buffer[newer.first + ctx.index] = 10u + ctx.index;
-//!             arena_pool_release(&arena, older, ctx);
+//!             arena_release(&arena, older, ctx);
 //!
 //!             let reused = arena_pool_acquire(&arena, WORKGROUP_SIZE, ctx);
 //!             if allocation_ok(reused) {
@@ -151,11 +154,11 @@
 //!                 workgroupBarrier();
 //!                 let next = (ctx.index + 1u) % WORKGROUP_SIZE;
 //!                 output[ctx.index] = buffer[newer.first + next] + buffer[reused.first + next];
-//!                 arena_pool_release(&arena, reused, ctx);
+//!                 arena_release(&arena, reused, ctx);
 //!             }
-//!             arena_pool_release(&arena, newer, ctx);
+//!             arena_release(&arena, newer, ctx);
 //!         } else {
-//!             arena_pool_release(&arena, older, ctx);
+//!             arena_release(&arena, older, ctx);
 //!         }
 //!     }
 //! }
@@ -188,16 +191,13 @@
 //!
 import workgroup::context::{WorkgroupContext, require_workgroup_config};
 
-/// The result of reserving a region in a backing array. Check
-/// `allocation_ok(allocation)` before accessing the region or releasing
-/// it.
+/// The result of an allocation request. Use `allocation_ok` to check whether
+/// the request succeeded before accessing the backing array.
 ///
-/// On success, indices from `first` through `first + length - 1` belong to
-/// the region. Keep this value unchanged and pass it to the matching release
-/// function exactly once, after all accesses have finished.
-///
-/// The caller must track the arena and array this value came from, use it with
-/// that same storage, and enforce ownership and bounds.
+/// A successful allocation reserves `length` elements starting at `first`.
+/// Keep these values unchanged for release. The allocation does not identify
+/// its arena or array; the caller must keep track of both and access only the
+/// reserved elements while the allocation is live.
 public struct Allocation {
     /// Index of the first reserved element in the backing array.
     /// `ARENA_EXHAUSTED` if the request failed.
@@ -213,11 +213,11 @@ public struct Allocation {
 /// starts at this index. Use `allocation_ok` to check an acquire result.
 public const ARENA_EXHAUSTED: u32 = 0xffffffffu;
 
-/// Returns `true` if an acquire request succeeded and `allocation` describes
-/// a reserved region. Returns `false` if the request failed, reserving no
-/// elements; this includes zero-length requests. Check the returned
-/// allocation before using it: only an allocation that is ok may be used to
-/// access memory or passed to release.
+/// Returns whether an acquire request succeeded. A failed request, including
+/// a zero-length request, reserves no elements and returns `false` here.
+/// Check this before using the returned allocation to access memory.
+///
+/// This checks the request's result, not whether the region is still allocated.
 public fn allocation_ok(allocation: Allocation) -> bool {
     return allocation.first != ARENA_EXHAUSTED;
 }
@@ -232,7 +232,8 @@ public struct Arena {
     capacity: u32,
     /// Internal end of the most recently acquired stack region.
     top: u32,
-    /// Internal result shared by all invocations after an acquire call.
+    /// Shares the acquire or release result across invocations: the affected
+    /// region on success, or `Allocation(ARENA_EXHAUSTED, 0u)` on failure.
     result: Allocation,
     /// Largest failed nonzero request's shortfall, in backing-buffer elements.
     max_missing: u32,
@@ -375,7 +376,7 @@ public fn arena_try_acquire(
 ///
 /// Pass the same `capacity` and `block_words` on every call for one arena.
 /// With `record` true, a failed nonzero request updates the exhaustion record.
-/// Release the result with `arena_release`.
+/// Pass the returned allocation unchanged to `arena_free` to release it.
 public fn arena_stack_claim(
     arena: ptr<workgroup, Arena>,
     capacity: u32,
@@ -407,20 +408,35 @@ public fn arena_stack_claim(
     return workgroupUniformLoad(&(*arena).result);
 }
 
-/// Releases the most recent live stack allocation. Earlier stack allocations
-/// and all pool allocations remain live.
+/// Releases a stack or pool allocation, making its space available for reuse.
+/// Returns `true` on success. If a check below fails, returns `false` without
+/// changing which regions are allocated. Other allocations remain live;
+/// freed pool blocks next to the stack become available to it again.
+///
+/// Pass the original, unchanged `Allocation` from this arena. Release stack
+/// allocations most recent first; pool allocations may be released in any
+/// order. All invocations and helpers must finish using the region first.
+///
+/// The release checks reject:
+///
+/// - A failed allocation or an allocation already released, subject to the
+///   reuse limitation below.
+/// - A stack region that does not end at the current stack top.
+/// - A pool region that is not made up of whole, in-use blocks within the
+///   array and the pool's 64-block limit.
+///
+/// These checks do not prove that the value is an original, live allocation.
+/// They cannot detect:
+///
+/// - A stale copy of a released allocation that matches a newer allocation.
+/// - A stack region with a different start that still ends at the stack top.
+/// - A pool region of whole, in-use blocks whose boundaries differ from those
+///   of the acquired regions.
 ///
 /// Workgroup collective; compute stage only. All invocations must call in
-/// uniform control flow with the same arena and arguments, passing their own
-/// entry-point `ctx` unchanged.
-///
-/// The caller is responsible for enforcing these requirements:
-///
-/// - Pass the successful, unreleased `Allocation` returned by
-///   `arena_acquire` or `arena_try_acquire` on this arena. Never pass a
-///   failed allocation.
-/// - Release all later stack allocations first.
-/// - Every invocation must finish accessing the region before release.
+/// uniform control flow with the same arena and allocation, passing their own
+/// entry-point `ctx` unchanged. Every invocation receives the same boolean
+/// result, which may guard collective calls.
 ///
 /// Uses two workgroup barriers so workgroup memory can be reused safely.
 /// Preserves the array contents. Synchronize storage-buffer accesses separately.
@@ -428,13 +444,63 @@ public fn arena_release(
     arena: ptr<workgroup, Arena>,
     allocation: Allocation,
     ctx: WorkgroupContext,
-) {
+) -> bool {
+    return arena_free(arena, (*arena).capacity, (*arena).block_words, allocation, ctx);
+}
+
+/// Internal release helper; use `arena_release` for a caller-owned arena.
+///
+/// Applies the checks and synchronization described by `arena_release`, using
+/// explicit capacity and block size values. Pass the same `capacity` and
+/// `block_words` used by `arena_stack_claim` or `arena_pool_claim`.
+public fn arena_free(
+    arena: ptr<workgroup, Arena>,
+    capacity: u32,
+    block_words: u32,
+    allocation: Allocation,
+    ctx: WorkgroupContext,
+) -> bool {
     require_workgroup_config();
+    // Wait for all invocations to finish accessing the region and reading
+    // the previous shared result before overwriting it.
     workgroupBarrier();
     if ctx.index == 0u {
-        (*arena).top = allocation.first;
+        (*arena).result = Allocation(ARENA_EXHAUSTED, 0u);
+        let top = (*arena).top;
+        if allocation.first < top {
+            // A stack release must end at the current top. The original
+            // starting index is not recorded, so it cannot be checked.
+            if allocation.length == top - allocation.first {
+                (*arena).top = allocation.first;
+                (*arena).result = allocation;
+            }
+        } else if block_words != 0u && allocation.length != 0u && allocation.first < capacity {
+            // Pool blocks are numbered backward from the array's end.
+            // Convert the region to a block range ending just before `end`.
+            let from_end = capacity - allocation.first;
+            let end = from_end / block_words;
+            let count = allocation.length / block_words;
+            let whole_blocks = from_end % block_words == 0u && allocation.length % block_words == 0u;
+
+            if whole_blocks && count <= end && end <= ARENA_POOL_MAX_BLOCKS {
+                // Build the updated bitmap, but apply it only if every block is in use.
+                let used = vec2u((*arena).used_lo, (*arena).used_hi);
+                var freed = used;
+                var live = true;
+                for(var b = end - count; b < end; b++) {
+                    live = live && arena_pool_block_used(used, b);
+                    freed = arena_pool_mark(freed, b, false);
+                }
+                if live {
+                    (*arena).used_lo = freed.x;
+                    (*arena).used_hi = freed.y;
+                    (*arena).result = allocation;
+                }
+            }
+        }
     }
-    workgroupBarrier();
+    // Share the result with all invocations before they can reuse the space.
+    return allocation_ok(workgroupUniformLoad(&(*arena).result));
 }
 
 /// Reserves contiguous pool blocks for `length` array elements. On success,
@@ -454,8 +520,7 @@ public fn arena_release(
 ///   calls.
 /// - The region does not overlap live allocations. Initialize elements before
 ///   reading them.
-/// - Pass the returned allocation to `arena_pool_release` in any
-///   order.
+/// - Use `arena_release` to release the returned pool allocation.
 /// - Uses two workgroup barriers.
 public fn arena_pool_acquire(
     arena: ptr<workgroup, Arena>,
@@ -483,8 +548,7 @@ public fn arena_pool_acquire(
 ///   calls.
 /// - The region does not overlap live allocations. Initialize elements before
 ///   reading them.
-/// - Pass the returned allocation to `arena_pool_release` in any
-///   order.
+/// - Use `arena_release` to release the returned pool allocation.
 /// - Uses two workgroup barriers.
 public fn arena_pool_try_acquire(
     arena: ptr<workgroup, Arena>,
@@ -501,7 +565,7 @@ public fn arena_pool_try_acquire(
 ///
 /// Pass the same `capacity` and `block_words` on every call for one arena.
 /// With `record` true, a failed nonzero request updates the exhaustion record.
-/// Release the result with `arena_pool_free`.
+/// Pass the returned allocation unchanged to `arena_free` to release it.
 public fn arena_pool_claim(
     arena: ptr<workgroup, Arena>,
     capacity: u32,
@@ -566,61 +630,6 @@ public fn arena_pool_claim(
     }
     // Load the struct together so WGSL treats both fields as workgroup-uniform.
     return workgroupUniformLoad(&(*arena).result);
-}
-
-/// Releases all blocks reserved by `allocation`. Other stack and pool
-/// allocations remain live. Freed blocks next to the stack become available
-/// to it again.
-///
-/// Workgroup collective; compute stage only. All invocations must call in
-/// uniform control flow with the same arena and arguments, passing their own
-/// entry-point `ctx` unchanged.
-///
-/// The caller is responsible for enforcing these requirements:
-///
-/// - Pass the successful, unreleased `Allocation` returned by
-///   `arena_pool_acquire` or `arena_pool_try_acquire` on this arena. Never
-///   pass a failed allocation.
-/// - Every invocation must finish accessing the region before release.
-///
-/// Uses two workgroup barriers so workgroup memory can be reused safely.
-/// Preserves the array contents. Synchronize storage-buffer accesses separately.
-public fn arena_pool_release(
-    arena: ptr<workgroup, Arena>,
-    allocation: Allocation,
-    ctx: WorkgroupContext,
-) {
-    arena_pool_free(arena, (*arena).capacity, (*arena).block_words, allocation, ctx);
-}
-
-/// Internal utility function, do not use.
-///
-/// Frees every block reserved by `allocation`, a live result of
-/// `arena_pool_claim` on this arena. Pass the same `capacity` and
-/// `block_words` that were used to claim it.
-public fn arena_pool_free(
-    arena: ptr<workgroup, Arena>,
-    capacity: u32,
-    block_words: u32,
-    allocation: Allocation,
-    ctx: WorkgroupContext,
-) {
-    require_workgroup_config();
-    workgroupBarrier();
-    if ctx.index == 0u {
-        let block = block_words;
-        let count = allocation.length / block;
-        // Blocks are numbered from the array's end. Recover the first block
-        // number from the allocation's start and full reserved length.
-        let low = (capacity - allocation.first) / block - count;
-        var used = vec2u((*arena).used_lo, (*arena).used_hi);
-        for(var b = low; b < low + count; b++) {
-            used = arena_pool_mark(used, b, false);
-        }
-        (*arena).used_lo = used.x;
-        (*arena).used_hi = used.y;
-    }
-    workgroupBarrier();
 }
 
 /// Returns the largest allocation shortfall since `arena_init`, measured in
