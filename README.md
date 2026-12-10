@@ -7,6 +7,37 @@ libraries. It has the following goals:
 
 2. Cooperative management of workgroup memory, where all downstream WESL packages can cooperatively aquire and release workgroup memory. This relieves memory pressure for large complex kernels and enables better occupancy. 
 
+## Example
+
+This WESL shader uses the shared `WORKGROUP_SIZE` and each invocation's
+`WorkgroupContext` to exchange neighboring values through temporary scratch
+memory:
+
+```wesl
+public import workgroup::context::WORKGROUP_SIZE;
+import workgroup::context::WorkgroupContext;
+import workgroup::arena::allocation_ok;
+import workgroup::scratch::{scratch, scratch_acquire, scratch_release};
+
+@group(0) @binding(0) var<storage, read_write> output: array<u32>;
+
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn main(ctx: WorkgroupContext) {
+    // Cooperatively acquire one word per invocation.
+    let region = scratch_acquire(WORKGROUP_SIZE, ctx);
+    if allocation_ok(region) {
+        scratch[region.first + ctx.index] = ctx.index;
+        workgroupBarrier();
+
+        let neighbor = (ctx.index + 1u) % WORKGROUP_SIZE;
+        output[ctx.index] = scratch[region.first + neighbor];
+
+        // Wait for all reads to finish, then release the allocation.
+        scratch_release(region, ctx);
+    }
+}
+```
+
 ## Getting started
 
 Read the [workgroup book](https://phayes.github.io/workgroup/) online.
