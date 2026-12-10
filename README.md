@@ -17,7 +17,7 @@ Read the [workgroup book](https://phayes.github.io/workgroup/) online.
   and the rules for capacity, lifetime, and synchronization.
 - [Host Example: Rust](https://phayes.github.io/workgroup/rust-applications.html): a complete application that
   links a shader, writes 1,000 values, and reads them back.
-- [Host Example: JavaScript](https://phayes.github.io/workgroup/js-ts-applications.html): the browser equivalent,
+- [Host Example: TypeScript](https://phayes.github.io/workgroup/js-ts-applications.html): the browser equivalent,
   using the `workgroup` npm package and its TypeScript helpers.
 
 ## Host helpers
