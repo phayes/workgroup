@@ -131,9 +131,12 @@ If the shader also uses atomic scratch, add
 the linked shader, then add any other workgroup variables, rounding each
 variable's size up to 16 bytes.
 
-The total must fit the device's limit. If the adapter offers a higher limit
-than the device default, request the limit you need when creating the device.
-Workgroup dimensions and invocation count have separate limits to check.
+The total must fit the device's limit. A device created with default limits
+gets 16,384 bytes (16 KiB) — the WebGPU default
+`max_compute_workgroup_storage_size` — even when the adapter offers more.
+If the adapter offers a higher limit than the device default, request the
+limit you need when creating the device. Workgroup dimensions and invocation
+count have separate limits to check.
 
 <a id="exhaustion-reports"></a>
 

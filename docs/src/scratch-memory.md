@@ -179,6 +179,25 @@ to 16 bytes, plus 32 bytes for allocator state. The default ordinary buffer for
 128 invocations therefore costs 2,080 bytes. If both buffers are used, their
 default total is 2,624 bytes.
 
+Plan for the device's workgroup-storage limit,
+`maxComputeWorkgroupStorageSize`: its WebGPU default is 16,384 bytes
+(16 KiB). A device created with default limits gets exactly that, even when
+the adapter advertises more — most desktop GPUs allow 64 KiB per workgroup.
+Code that must run anywhere should assume 16 KiB and no more.
+
+With the default capacities, count on about 16 bytes per lane for ordinary
+scratch plus 32 bytes of allocator state. At 512 lanes that is 8,224 bytes,
+and with atomic scratch (about 4 bytes per lane) the total is 10,304
+bytes — comfortably within 16 KiB. At 1,024 lanes ordinary scratch alone
+costs 16,416 bytes, over the default limit before atomic scratch or any
+workgroup variables of your own are added.
+
+If a configuration does not fit, request a larger limit when creating the
+device (`requiredLimits` in WebGPU, `required_limits` in wgpu), use a
+smaller workgroup, or set smaller capacities with `with_scratch_words` and
+`with_atomic_scratch_words`. For the exact cost of a configuration, use the
+helpers below instead of estimating by hand.
+
 Add any workgroup variables declared by your application or other libraries,
 rounding each variable up to 16 bytes. Unused buffers are removed during
 linking. The Rust helpers `scratch_storage_bytes` and
